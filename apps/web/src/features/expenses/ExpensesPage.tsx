@@ -1,8 +1,12 @@
 import type { DashboardFilter } from '@tiffino/shared';
+import { buildTableReportHtml } from '@tiffino/shared';
+import { fillPrintWindow, reservePrintWindow } from '../../lib/print-html';
 import {
   createExpenseSchema,
   formatBusinessDate,
   formatINR,
+  formatPercent,
+  percentOf,
   rangeForFilter,
   todayBusinessDate,
   type DateRange,
@@ -14,7 +18,7 @@ import { fieldErrorsFromDetails, isApiError } from '../../api/client';
 import {
   addExpense,
   deleteExpense,
-  exportExpensesCsv,
+  getExpensesTable,
   getExpenseBook,
   getProfitLoss,
 } from '../../api/endpoints';
@@ -28,6 +32,8 @@ import { ListSkeleton, Spinner, StatCardSkeleton } from '../../components/Spinne
 import { StatCard } from '../../components/StatCard';
 import { useToast } from '../../components/Toast';
 import { cls } from '../../lib/cls';
+import { FixedCostsCard } from './FixedCostsCard';
+import { ProfitLossInsights } from './ProfitLossInsights';
 
 type RangeKey = DashboardFilter | 'custom';
 
@@ -124,20 +130,20 @@ export function ExpensesPage() {
 
   const [exporting, setExporting] = useState(false);
   const handleExport = async () => {
+    let win: Window;
+    try {
+      win = reservePrintWindow(); // must happen before any await (pop-up rules)
+    } catch (err) {
+      toast.error('Could not open the PDF', err instanceof Error ? err.message : undefined);
+      return;
+    }
     setExporting(true);
     try {
-      const blob = await exportExpensesCsv(range.from, range.to);
-      const filename = `tiffino-expenses-${range.from}-to-${range.to}.csv`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast.success('Expenses exported', filename);
+      const report = await getExpensesTable(range.from, range.to);
+      fillPrintWindow(win, buildTableReportHtml(report));
+      toast.success('Expenses PDF ready', 'Choose “Save as PDF” in the print dialog.');
     } catch (err) {
+      win.close();
       toast.apiError(err, 'Export failed');
     } finally {
       setExporting(false);
@@ -162,7 +168,7 @@ export function ExpensesPage() {
               disabled={exporting}
             >
               {exporting ? <Spinner className="h-4 w-4" /> : <Download className="h-4 w-4" />}
-              Export CSV
+              Export PDF
             </button>
             {canRecord && (
               <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
@@ -227,16 +233,33 @@ export function ExpensesPage() {
             icon={Wallet}
             label="Expenses"
             value={formatINR(pnl.expense)}
-            sub={pnl.cookWage > 0 ? `incl. cook ${formatINR(pnl.cookWage)}` : undefined}
+            sub={
+              [
+                pnl.cookWage > 0 ? `cook ${formatINR(pnl.cookWage)}` : '',
+                pnl.fixedCost > 0 ? `fixed ${formatINR(pnl.fixedCost)}` : '',
+              ]
+                .filter(Boolean)
+                .map((t, i) => (i === 0 ? `incl. ${t}` : t))
+                .join(' · ') || undefined
+            }
           />
           <StatCard
             icon={inProfit ? TrendingUp : TrendingDown}
             label={inProfit ? 'Profit' : 'Loss'}
             value={`${inProfit ? '+' : '−'}${formatINR(Math.abs(pnl.profit))}`}
             variant={inProfit ? 'default' : 'warning'}
+            sub={
+              pnl.revenue > 0
+                ? `${formatPercent(Math.abs(percentOf(pnl.profit, pnl.revenue) ?? 0))} of revenue`
+                : undefined
+            }
           />
         </div>
       ) : null}
+
+      {pnl && <ProfitLossInsights pnl={pnl} />}
+
+      <FixedCostsCard canRecord={canRecord} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* The kharcha book */}

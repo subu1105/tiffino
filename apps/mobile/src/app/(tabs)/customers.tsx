@@ -23,7 +23,7 @@ import { fetchCustomers } from '@/lib/queries';
 import { useCan } from '@/providers/auth';
 import { useToast } from '@/providers/toast';
 
-type Filter = 'all' | 'regular' | 'occasional' | 'inactive';
+type Filter = 'all' | 'regular' | 'occasional' | 'office' | 'inactive';
 
 function MealDot({ status }: { status: OrderStatus | null | undefined }) {
   const booked = status != null && status !== 'cancelled';
@@ -58,7 +58,8 @@ export default function CustomersScreen() {
   const listParams = useMemo(
     () => ({
       q: q || undefined,
-      type: filter === 'regular' || filter === 'occasional' ? filter : undefined,
+      type:
+        filter === 'regular' || filter === 'occasional' || filter === 'office' ? filter : undefined,
       status: filter === 'inactive' ? 'inactive' : 'active',
     }),
     [q, filter],
@@ -106,7 +107,10 @@ export default function CustomersScreen() {
         accessibilityRole="button"
         accessibilityLabel={`Call ${item.mobile}`}
         className="mt-1 min-h-[32px] flex-row items-center self-start active:opacity-60">
-        <Text className="text-sm font-semibold text-forest-600">📞 {item.mobile}</Text>
+        <Text className="text-sm font-semibold text-forest-600">
+          📞 {item.mobile}
+          {item.location ? `  ·  📍 ${item.location}` : ''}
+        </Text>
       </Pressable>
       <View className="mt-2 flex-row items-center justify-between">
         <Text className="text-sm text-charcoal/70">
@@ -156,6 +160,7 @@ export default function CustomersScreen() {
           selected={filter === 'occasional'}
           onPress={() => setFilter('occasional')}
         />
+        <Chip label="Office" selected={filter === 'office'} onPress={() => setFilter('office')} />
         <Chip label="Inactive" selected={filter === 'inactive'} onPress={() => setFilter('inactive')} />
       </View>
 

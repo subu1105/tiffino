@@ -108,3 +108,40 @@ export function formatBusinessDate(date: string): string {
 export function formatINR(amount: number): string {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
+
+/** How an order's total is made up, for display: "2 × ₹70", or with special
+ *  thalis "1 × ₹70 + 1 × ₹120". */
+export function orderBreakdown(order: {
+  quantity?: number;
+  unitPrice: number;
+  specialQuantity?: number;
+  specialUnitPrice?: number;
+}): string {
+  const quantity = order.quantity ?? 1;
+  const special = Math.min(order.specialQuantity ?? 0, quantity);
+  const regular = quantity - special;
+  const parts: string[] = [];
+  if (regular > 0) parts.push(`${regular} × ${formatINR(order.unitPrice)}`);
+  if (special > 0) parts.push(`${special} × ${formatINR(order.specialUnitPrice ?? 0)}`);
+  return parts.join(' + ');
+}
+
+/** Days in a 'YYYY-MM' business month. */
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y as number, m as number, 0)).getUTCDate();
+}
+
+/** "Dec 2026" for a 'YYYY-MM' business month. */
+export function formatBusinessMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${names[(m as number) - 1]} ${y}`;
+}
+
+/** Shift a 'YYYY-MM' business month by `n` months. */
+export function addMonths(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y as number, (m as number) - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}

@@ -1,9 +1,14 @@
 import {
   addDays,
+  compareLocations,
   formatBusinessDate,
   formatINR,
+  locationForMeal,
+  MAX_ORDER_QUANTITY,
   MEAL_LABELS,
   MEAL_TYPES,
+  NO_LOCATION_LABEL,
+  orderBreakdown,
   todayBusinessDate,
   type BookingSheetRowDTO,
   type MealType,
@@ -18,11 +23,13 @@ import { CalendarSheet } from '@/components/calendar-sheet';
 import { TypeTag } from '@/components/chip';
 import { useConfirmSheet } from '@/components/confirm-sheet';
 import { EmptyState } from '@/components/empty-state';
+import { KitchenListSheet } from '@/components/kitchen-list-sheet';
 import { ErrorState, errorMessage } from '@/components/error-state';
 import { LoadingList } from '@/components/loading-list';
 import { PrimaryButton } from '@/components/primary-button';
 import { PromptModal } from '@/components/prompt-modal';
 import { Screen } from '@/components/screen';
+import { SpecialThaliModal } from '@/components/special-thali-modal';
 import { StatusBadge } from '@/components/status-badge';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
 import { ApiError } from '@/lib/api';
@@ -31,8 +38,10 @@ import {
   bulkBook,
   cancelOrder,
   fetchBookingSheet,
+  updateOrderNote,
+  updateOrderPrice,
   updateOrderQuantity,
-  updateOrderStatus,
+  updateOrderSpecial,
 } from '@/lib/queries';
 import { useAuth, useCan } from '@/providers/auth';
 import { useToast } from '@/providers/toast';
@@ -53,6 +62,17 @@ export default function OrdersScreen() {
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [cancelTarget, setCancelTarget] = useState<OrderDTO | null>(null);
+  /** Price prompt: an existing order to re-price, or a row to book at a custom price. */
+  const [priceTarget, setPriceTarget] = useState<
+    { row: BookingSheetRowDTO; order: OrderDTO | null } | null
+  >(null);
+  const [specialTarget, setSpecialTarget] = useState<OrderDTO | null>(null);
+  const [kitchenOpen, setKitchenOpen] = useState(false);
+  const [noteTarget, setNoteTarget] = useState<OrderDTO | null>(null);
+  /** Quantity prompt: an office booking (how many plates?) or an existing order. */
+  const [platesTarget, setPlatesTarget] = useState<
+    { row: BookingSheetRowDTO; order: OrderDTO | null } | null
+  >(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pickingDate, setPickingDate] = useState(false);
   useRefreshOnFocus(['sheet']);
@@ -112,10 +132,39 @@ export default function OrdersScreen() {
 
   // A customer without a price for this meal doesn't take it — hide the row on
   // this tab. Existing bookings always stay visible, whatever the price now is.
+  // Grouped by where THIS meal goes — a customer's lunch and dinner can be
+  // delivered to different places. The sort is stable, so names stay A→Z.
   const visibleRows = useMemo(
-    () => rows.filter((r) => r[meal] || unitPriceFor(r, meal) > 0),
+    () =>
+      rows
+        .filter((r) => r[meal] || unitPriceFor(r, meal) > 0)
+        .sort((a, b) =>
+          compareLocations(locationForMeal(a.customer, meal), locationForMeal(b.customer, meal)),
+        ),
     [rows, meal],
   );
+
+  // Rows arrive ordered by location; a header opens each location with its
+  // tiffin count for this meal. No headers when nobody has a location yet.
+  const locationHeaders = useMemo(() => {
+    const keyOf = (r: BookingSheetRowDTO) => locationForMeal(r.customer, meal).toLowerCase();
+    const headers = new Map<string, { label: string; tiffins: number }>();
+    if (!visibleRows.some((r) => keyOf(r) !== '')) return headers;
+    const tiffins = new Map<string, number>();
+    for (const r of visibleRows) {
+      tiffins.set(keyOf(r), (tiffins.get(keyOf(r)) ?? 0) + (r[meal]?.quantity ?? (r[meal] ? 1 : 0)));
+    }
+    visibleRows.forEach((r, idx) => {
+      const prev = visibleRows[idx - 1];
+      if (!prev || keyOf(prev) !== keyOf(r)) {
+        headers.set(r.customer.id, {
+          label: locationForMeal(r.customer, meal) || NO_LOCATION_LABEL,
+          tiffins: tiffins.get(keyOf(r)) ?? 0,
+        });
+      }
+    });
+    return headers;
+  }, [visibleRows, meal]);
 
   const invalidateAfterMutation = () => {
     queryClient.invalidateQueries({ queryKey: ['sheet', date] });
@@ -126,9 +175,23 @@ export default function OrdersScreen() {
   /* ---------------- book one (optimistic) ---------------- */
 
   const bookMutation = useMutation({
-    mutationFn: (row: BookingSheetRowDTO) =>
-      bookOrder({ customerId: row.customer.id, orderDate: date, mealType: meal }),
-    onMutate: async (row) => {
+    mutationFn: ({
+      row,
+      priceOverride,
+      quantity,
+    }: {
+      row: BookingSheetRowDTO;
+      priceOverride?: number;
+      quantity?: number;
+    }) =>
+      bookOrder({
+        customerId: row.customer.id,
+        orderDate: date,
+        mealType: meal,
+        ...(quantity !== undefined ? { quantity } : {}),
+        ...(priceOverride !== undefined ? { priceOverride } : {}),
+      }),
+    onMutate: async ({ row, priceOverride, quantity }) => {
       await queryClient.cancelQueries({ queryKey: ['sheet', date] });
       const previous = queryClient.getQueryData<SheetRows>(sheetKey);
       const optimistic: OrderDTO = {
@@ -138,10 +201,13 @@ export default function OrdersScreen() {
         orderDate: date,
         mealType: meal,
         customerTypeSnapshot: row.customer.type,
-        price: unitPriceFor(row, meal),
-        unitPrice: unitPriceFor(row, meal),
-        quantity: 1,
-        priceOverridden: false,
+        price: (priceOverride ?? unitPriceFor(row, meal)) * (quantity ?? 1),
+        unitPrice: priceOverride ?? unitPriceFor(row, meal),
+        quantity: quantity ?? 1,
+        specialQuantity: 0,
+        specialUnitPrice: 0,
+        note: '',
+        priceOverridden: priceOverride !== undefined,
         status: 'booked',
         active: true,
         cancelledAt: null,
@@ -160,7 +226,7 @@ export default function OrdersScreen() {
       // must target the ORIGINAL sheet, not the one currently on screen.
       return { previous, key: sheetKey, date };
     },
-    onError: (err, row, context) => {
+    onError: (err, { row }, context) => {
       if (context?.previous) queryClient.setQueryData(context.key, context.previous);
       if (err instanceof ApiError && err.code === 'DUPLICATE_BOOKING') {
         toast.show(`${row.customer.fullName} is already booked for ${meal}.`, 'info');
@@ -170,7 +236,7 @@ export default function OrdersScreen() {
         toast.show(`Couldn't book ${row.customer.fullName} — ${errorMessage(err)}`, 'error');
       }
     },
-    onSettled: (_data, _err, _row, context) => {
+    onSettled: (_data, _err, _vars, context) => {
       queryClient.invalidateQueries({ queryKey: ['sheet', context?.date ?? date] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['customers'] });
@@ -230,10 +296,16 @@ export default function OrdersScreen() {
 
   /* ---------------- status / cancel ---------------- */
 
-  const statusMutation = useMutation({
-    mutationFn: ({ orderId, status }: { orderId: string; status: 'prepared' | 'delivered' }) =>
-      updateOrderStatus(orderId, status),
-    onSuccess: (order) => toast.show(`${order.customerName} marked ${order.status}.`, 'success'),
+  /** Message for the cook about this one booking — shows on the kitchen list. */
+  const noteMutation = useMutation({
+    mutationFn: ({ orderId, note }: { orderId: string; note: string }) => updateOrderNote(orderId, note),
+    onSuccess: (order) =>
+      toast.show(
+        order.note
+          ? `Message for cook saved — ${order.customerName}.`
+          : `Message for cook removed — ${order.customerName}.`,
+        'success',
+      ),
     onError: (err) => toast.show(errorMessage(err), 'error'),
     onSettled: invalidateAfterMutation,
   });
@@ -249,6 +321,53 @@ export default function OrdersScreen() {
     onError: (err) => toast.show(errorMessage(err), 'error'),
     onSettled: invalidateAfterMutation,
   });
+
+  const priceMutation = useMutation({
+    mutationFn: ({ orderId, unitPrice }: { orderId: string; unitPrice: number }) =>
+      updateOrderPrice(orderId, unitPrice),
+    onSuccess: (order) =>
+      toast.show(`${order.customerName}: price updated — ${formatINR(order.price)}.`, 'success'),
+    onError: (err) => toast.show(errorMessage(err), 'error'),
+    onSettled: invalidateAfterMutation,
+  });
+
+  const submitPrice = (text: string) => {
+    const target = priceTarget;
+    const n = Number(text);
+    if (!target) return;
+    if (text === '' || !Number.isInteger(n) || n < 0 || n > 10000) {
+      toast.show('Enter a whole amount between 0 and 10,000.', 'error');
+      return;
+    }
+    setPriceTarget(null);
+    if (target.order) priceMutation.mutate({ orderId: target.order.id, unitPrice: n });
+    else bookMutation.mutate({ row: target.row, priceOverride: n });
+  };
+
+  const specialMutation = useMutation({
+    mutationFn: (vars: { orderId: string; specialQuantity: number; specialUnitPrice: number }) =>
+      updateOrderSpecial(vars.orderId, vars.specialQuantity, vars.specialUnitPrice),
+    onSuccess: (order) =>
+      toast.show(
+        `${order.customerName}: ${orderBreakdown(order)} = ${formatINR(order.price)}.`,
+        'success',
+      ),
+    onError: (err) => toast.show(errorMessage(err), 'error'),
+    onSettled: invalidateAfterMutation,
+  });
+
+  const submitPlates = (text: string) => {
+    const target = platesTarget;
+    const n = Number(text);
+    if (!target) return;
+    if (text === '' || !Number.isInteger(n) || n < 1 || n > MAX_ORDER_QUANTITY) {
+      toast.show(`Enter a whole number between 1 and ${MAX_ORDER_QUANTITY}.`, 'error');
+      return;
+    }
+    setPlatesTarget(null);
+    if (target.order) qtyMutation.mutate({ orderId: target.order.id, quantity: n });
+    else bookMutation.mutate({ row: target.row, quantity: n });
+  };
 
   const cancelMutation = useMutation({
     mutationFn: ({ orderId, reason }: { orderId: string; reason: string }) =>
@@ -267,20 +386,28 @@ export default function OrdersScreen() {
   const openOrderActions = (row: BookingSheetRowDTO, order: OrderDTO) => {
     if (order.id.startsWith('optimistic-')) return; // still confirming with the server
     const items: { label: string; tone?: 'danger'; run: () => void }[] = [];
-    if (can('orders.updateStatus') && order.status === 'booked') {
+    if (can('orders.book')) {
       items.push({
-        label: 'Mark prepared',
-        run: () => statusMutation.mutate({ orderId: order.id, status: 'prepared' }),
+        label: order.note ? `Message for cook: ${order.note}` : 'Message for cook',
+        run: () => setNoteTarget(order),
       });
     }
-    if (can('orders.updateStatus') && (order.status === 'booked' || order.status === 'prepared')) {
+    if (can('orders.overridePrice')) {
+      items.push({ label: 'Change price', run: () => setPriceTarget({ row, order }) });
       items.push({
-        label: 'Mark delivered',
-        run: () => statusMutation.mutate({ orderId: order.id, status: 'delivered' }),
+        label:
+          order.specialQuantity > 0
+            ? `Special thali (now ${order.specialQuantity} × ${formatINR(order.specialUnitPrice)})`
+            : 'Special thali (different price)',
+        run: () => setSpecialTarget(order),
       });
     }
     if (can('orders.book') && order.status !== 'delivered') {
       const q = order.quantity ?? 1;
+      items.push({
+        label: row.customer.type === 'office' ? `Set plates (now ${q})` : `Set quantity (now ${q})`,
+        run: () => setPlatesTarget({ row, order }),
+      });
       items.push({
         label: `+1 tiffin (now ${q})`,
         run: () => qtyMutation.mutate({ orderId: order.id, quantity: q + 1 }),
@@ -307,7 +434,7 @@ export default function OrdersScreen() {
     void (async () => {
       const idx = await sheet.actions(
         row.customer.fullName,
-        `${MEAL_LABELS[meal]} · ${(order.quantity ?? 1) > 1 ? `${order.quantity} × ${formatINR(order.unitPrice)} = ` : ''}${formatINR(order.price)} · ${order.status}`,
+        `${MEAL_LABELS[meal]} · ${(order.quantity ?? 1) > 1 ? `${orderBreakdown(order)} = ` : ''}${formatINR(order.price)} · ${order.status}`,
         items.map(({ label, tone }) => ({ label, tone })),
       );
       if (idx !== null) items[idx]?.run();
@@ -321,7 +448,17 @@ export default function OrdersScreen() {
     const price = order ? order.price : unitPriceFor(item, meal);
     const selectable = !order && can('orders.book');
     const isSelected = selected.has(item.customer.id);
+    const header = locationHeaders.get(item.customer.id);
     return (
+      <>
+      {header ? (
+        <View className="mx-4 mb-2 mt-1 flex-row items-center justify-between rounded-xl bg-forest-100 px-3.5 py-2">
+          <Text className="flex-1 text-xs font-extrabold uppercase tracking-wider text-forest-800" numberOfLines={1}>
+            📍 {header.label}
+          </Text>
+          <Text className="text-xs font-extrabold text-forest-800">{header.tiffins} tiffin</Text>
+        </View>
+      ) : null}
       <View
         className="mx-4 mb-3 rounded-2xl bg-white p-4"
         style={{
@@ -351,6 +488,12 @@ export default function OrdersScreen() {
           </View>
           <Text className="text-base font-extrabold text-forest-800">{formatINR(price)}</Text>
         </View>
+        {item.customer.cookNote ? (
+          <Text className="mt-1 text-xs font-bold text-flame-600">+ {item.customer.cookNote}</Text>
+        ) : null}
+        {order?.note ? (
+          <Text className="mt-1 text-xs font-bold text-forest-600">✎ {order.note}</Text>
+        ) : null}
         <View className="mt-3">
           {order ? (
             <Pressable
@@ -363,15 +506,44 @@ export default function OrdersScreen() {
               {(order.quantity ?? 1) > 1 ? (
                 <Text className="ml-2 text-sm font-extrabold text-flame-600">×{order.quantity}</Text>
               ) : null}
-              <Text className="ml-2 text-xs text-charcoal/40">hold for actions</Text>
+              {order.specialQuantity > 0 ? (
+                <Text className="ml-2 text-xs font-bold text-flame-600">
+                  ★ {order.specialQuantity} special
+                </Text>
+              ) : null}
+              {order.note ? (
+                <Text className="ml-2 text-xs font-bold text-forest-600">✎ note</Text>
+              ) : null}
+              {order.priceOverridden ? (
+                <Text className="ml-2 text-xs font-bold text-flame-600">₹ custom</Text>
+              ) : null}
+              <Text className="ml-2 text-xs text-charcoal/40">tap for actions</Text>
             </Pressable>
           ) : can('orders.book') ? (
-            <PrimaryButton
-              label="BOOK"
-              variant="flame"
-              compact
-              onPress={() => bookMutation.mutate(item)}
-            />
+            <View className="flex-row items-center" style={{ gap: 8 }}>
+              <View className="flex-1">
+                <PrimaryButton
+                  label="BOOK"
+                  variant="flame"
+                  compact
+                  onPress={() =>
+                    // An office takes many plates — ask how many instead of booking 1.
+                    item.customer.type === 'office'
+                      ? setPlatesTarget({ row: item, order: null })
+                      : bookMutation.mutate({ row: item })
+                  }
+                />
+              </View>
+              {can('orders.overridePrice') ? (
+                <Pressable
+                  onPress={() => setPriceTarget({ row: item, order: null })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Book ${item.customer.fullName} at a different price`}
+                  className="min-h-[44px] items-center justify-center rounded-2xl bg-cream px-3.5 active:bg-forest-50">
+                  <Text className="text-xs font-extrabold text-forest-800">₹ OTHER PRICE</Text>
+                </Pressable>
+              ) : null}
+            </View>
           ) : (
             <View className="min-h-[44px] items-center justify-center rounded-2xl bg-cream">
               <Text className="text-xs font-semibold text-charcoal/40">Not booked</Text>
@@ -379,6 +551,7 @@ export default function OrdersScreen() {
           )}
         </View>
       </View>
+      </>
     );
   };
 
@@ -473,6 +646,15 @@ export default function OrdersScreen() {
         </View>
       ) : null}
 
+      {/* Location-wise list for the cook */}
+      <View className="mx-4 mt-2">
+        <PrimaryButton
+          label={`📋 KITCHEN LIST — ${meal.toUpperCase()}`}
+          compact
+          onPress={() => setKitchenOpen(true)}
+        />
+      </View>
+
       {/* Sheet */}
       {sheetQuery.isLoading ? (
         <View className="mt-4">
@@ -485,7 +667,7 @@ export default function OrdersScreen() {
           data={visibleRows}
           keyExtractor={(row) => row.customer.id}
           renderItem={renderRow}
-          extraData={selected}
+          extraData={[selected, locationHeaders]}
           contentContainerStyle={{ paddingTop: 16, paddingBottom: selected.size > 0 ? 110 : 24 }}
           refreshControl={
             <RefreshControl
@@ -570,6 +752,82 @@ export default function OrdersScreen() {
           setCancelTarget(null);
         }}
         onDismiss={() => setCancelTarget(null)}
+      />
+
+      <PromptModal
+        visible={priceTarget !== null}
+        title={
+          priceTarget?.order
+            ? `Change price — ${priceTarget.row.customer.fullName}`
+            : `Book at a different price — ${priceTarget?.row.customer.fullName ?? ''}`
+        }
+        message={
+          priceTarget
+            ? `${MEAL_LABELS[meal]} · usual price ${formatINR(unitPriceFor(priceTarget.row, meal))}. Price of one tiffin, for this booking only${(priceTarget.order?.quantity ?? 1) > 1 ? ` (×${priceTarget.order?.quantity})` : ''}.`
+            : undefined
+        }
+        placeholder="Price (₹)"
+        numeric
+        initialValue={
+          priceTarget
+            ? String(priceTarget.order ? priceTarget.order.unitPrice : unitPriceFor(priceTarget.row, meal))
+            : ''
+        }
+        confirmLabel={priceTarget?.order ? 'Save price' : 'Book'}
+        onConfirm={submitPrice}
+        onDismiss={() => setPriceTarget(null)}
+      />
+
+      <PromptModal
+        visible={noteTarget !== null}
+        title={`Message for cook — ${noteTarget?.customerName ?? ''}`}
+        message="Only for this order. It shows on the kitchen list. Leave blank to remove."
+        placeholder="e.g. aaj 5 roti extra"
+        initialValue={noteTarget?.note ?? ''}
+        confirmLabel="Save"
+        onConfirm={(text) => {
+          if (noteTarget) noteMutation.mutate({ orderId: noteTarget.id, note: text });
+          setNoteTarget(null);
+        }}
+        onDismiss={() => setNoteTarget(null)}
+      />
+
+      <KitchenListSheet
+        visible={kitchenOpen}
+        date={date}
+        meal={meal}
+        onClose={() => setKitchenOpen(false)}
+      />
+
+      <SpecialThaliModal
+        order={specialTarget}
+        onSave={(specialQuantity, specialUnitPrice) => {
+          if (specialTarget) {
+            specialMutation.mutate({ orderId: specialTarget.id, specialQuantity, specialUnitPrice });
+          }
+          setSpecialTarget(null);
+        }}
+        onDismiss={() => setSpecialTarget(null)}
+      />
+
+      <PromptModal
+        visible={platesTarget !== null}
+        title={
+          platesTarget?.order
+            ? `Change quantity — ${platesTarget.row.customer.fullName}`
+            : `How many plates? — ${platesTarget?.row.customer.fullName ?? ''}`
+        }
+        message={
+          platesTarget
+            ? `${MEAL_LABELS[meal]} · ${formatINR(platesTarget.order ? platesTarget.order.unitPrice : unitPriceFor(platesTarget.row, meal))} each.`
+            : undefined
+        }
+        placeholder="Number of plates"
+        numeric
+        initialValue={platesTarget?.order ? String(platesTarget.order.quantity ?? 1) : ''}
+        confirmLabel={platesTarget?.order ? 'Save' : 'Book'}
+        onConfirm={submitPlates}
+        onDismiss={() => setPlatesTarget(null)}
       />
     </Screen>
   );

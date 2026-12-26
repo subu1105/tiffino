@@ -61,6 +61,13 @@ export interface CustomerDTO {
   fullName: string;
   mobile: string;
   address: string;
+  /** Delivery location / route (lunch, and the default for every meal); '' = not set. */
+  location: string;
+  /** Different place for that meal only; '' = same as `location`. */
+  breakfastLocation: string;
+  dinnerLocation: string;
+  /** Standing add-on for the cook, shown on the kitchen list; '' = none. */
+  cookNote: string;
   type: CustomerType;
   breakfastPrice: number;
   lunchPrice: number;
@@ -102,6 +109,12 @@ export interface OrderDTO {
   price: number;
   unitPrice: number;
   quantity: number;
+  /** How many of `quantity` are special thalis, billed at `specialUnitPrice`
+   *  instead of `unitPrice`. 0 = none. */
+  specialQuantity: number;
+  specialUnitPrice: number;
+  /** Message for the cook about this booking only; '' = none. */
+  note: string;
   priceOverridden: boolean;
   status: OrderStatus;
   active: boolean;
@@ -116,7 +129,17 @@ export interface OrderDTO {
 export interface BookingSheetRowDTO {
   customer: Pick<
     CustomerDTO,
-    'id' | 'fullName' | 'mobile' | 'type' | 'breakfastPrice' | 'lunchPrice' | 'dinnerPrice'
+    | 'id'
+    | 'fullName'
+    | 'mobile'
+    | 'type'
+    | 'location'
+    | 'breakfastLocation'
+    | 'dinnerLocation'
+    | 'cookNote'
+    | 'breakfastPrice'
+    | 'lunchPrice'
+    | 'dinnerPrice'
   >;
   breakfast: OrderDTO | null;
   lunch: OrderDTO | null;
@@ -211,11 +234,29 @@ export interface ExpenseBookDayDTO {
 export interface ProfitLossPointDTO {
   date: string;
   revenue: number;
-  /** Kharcha-book total + cook wage for the day. */
+  /** Kharcha-book total + cook wage + fixed-cost share for the day. */
   expense: number;
   /** Portion of `expense` that is the cook's worked-day wage. */
   cookWage: number;
+  /** Portion of `expense` that is this day's share of monthly fixed costs. */
+  fixedCost: number;
   profit: number;
+}
+
+/** A monthly fixed cost (room rent, gas cylinder…), spread over its month's days. */
+export interface FixedCostDTO {
+  id: string;
+  item: string;
+  /** The full monthly amount. */
+  amount: number;
+  /** 'YYYY-MM' — the month it applies to, or the first month when recurring. */
+  month: string;
+  recurring: boolean;
+  /** Last month a recurring cost is charged; null = still running. */
+  endMonth: string | null;
+  notes: string;
+  recordedByName: string;
+  createdAt: string;
 }
 
 export interface ProfitLossDTO {
@@ -223,10 +264,14 @@ export interface ProfitLossDTO {
   to: string;
   /** Tiffin revenue: active orders' snapshotted prices in the range. */
   revenue: number;
-  /** Kharcha-book total + cook wages. */
+  /** Kharcha-book total + cook wages + fixed-cost share. */
   expense: number;
   /** Portion of `expense` from the cook's worked days. */
   cookWage: number;
+  /** Portion of `expense` from monthly fixed costs, pro-rated to the days in range. */
+  fixedCost: number;
+  /** Each fixed cost's share inside this range. */
+  fixedCosts: { item: string; amount: number }[];
   profit: number;
   byDate: ProfitLossPointDTO[];
 }
@@ -287,6 +332,17 @@ export interface DashboardSummaryDTO {
   expectedRevenue: number;
   /** All-time: billed (active orders) − collected (payments). */
   pendingPayments: number;
+  /** Office accounts on their own — these figures are INCLUDED in the totals
+   *  above; this is the separate view of that slice. */
+  office: {
+    customers: number;
+    /** Plates booked for `date`. */
+    plates: number;
+    /** Billed for `date`. */
+    revenue: number;
+    /** All-time billed − collected, office accounts only. */
+    pending: number;
+  };
   recentBookings: OrderDTO[];
   recentCustomers: Pick<CustomerDTO, 'id' | 'fullName' | 'type' | 'createdAt'>[];
 }
@@ -303,6 +359,10 @@ export interface DashboardRevenueDTO {
   dinnerRevenue: number;
   totalRevenue: number;
   collected: number;
+  /** Office accounts' slice of the figures above (already included in them). */
+  officeOrders: number;
+  officeRevenue: number;
+  officeCollected: number;
 }
 
 export interface OrderStatisticsPointDTO {
@@ -358,5 +418,8 @@ export interface RevenueReportDTO {
   dinnerRevenue: number;
   totalRevenue: number;
   collected: number;
+  officeOrders: number;
+  officeRevenue: number;
+  officeCollected: number;
   byDate: OrderStatisticsPointDTO[];
 }

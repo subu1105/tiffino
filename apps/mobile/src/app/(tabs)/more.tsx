@@ -151,10 +151,10 @@ export default function MoreScreen() {
 
         {/* Web-only note */}
         <View className="mx-4 mt-4 rounded-2xl border border-forest-100 bg-white p-4">
-          <Text className="text-sm font-bold text-charcoal">Looking for staff or CSV export?</Text>
+          <Text className="text-sm font-bold text-charcoal">Looking for staff management?</Text>
           <Text className="mt-1 text-xs leading-5 text-charcoal/60">
-            Staff management and CSV report export live in the TIFFINO web console — sign in there
-            with the same account.
+            Staff management lives in the TIFFINO web console — sign in there with the same
+            account.
           </Text>
         </View>
 

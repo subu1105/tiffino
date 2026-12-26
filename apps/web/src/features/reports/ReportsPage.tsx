@@ -1,5 +1,12 @@
-import type { CustomerType, MealType, OrderStatus } from '@tiffino/shared';
-import { addDays, formatBusinessDate, formatINR, todayBusinessDate } from '@tiffino/shared';
+import type { CustomerType, MealType, OrderStatus, TableReportDTO } from '@tiffino/shared';
+import {
+  addDays,
+  buildTableReportHtml,
+  formatBusinessDate,
+  formatINR,
+  todayBusinessDate,
+} from '@tiffino/shared';
+import { fillPrintWindow, reservePrintWindow } from '../../lib/print-html';
 import { useQuery } from '@tanstack/react-query';
 import { Coffee, Download, IndianRupee, Moon, Sun, UtensilsCrossed } from 'lucide-react';
 import { useState } from 'react';
@@ -14,8 +21,8 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  exportCustomerSummaryCsv,
-  exportReportCsv,
+  getCustomerSummaryTable,
+  getOrdersReportTable,
   getDailyReport,
   getRevenueReport,
 } from '../../api/endpoints';
@@ -73,52 +80,48 @@ export function ReportsPage() {
     revenue: p.breakfastRevenue + p.lunchRevenue + p.dinnerRevenue,
   }));
 
-  const handleExport = async () => {
-    setExporting(true);
+  /** Both exports open a print window — "Save as PDF" there produces the file. */
+  const openPdf = async (
+    load: () => Promise<TableReportDTO>,
+    setBusy: (busy: boolean) => void,
+    doneTitle: string,
+  ) => {
+    let win: Window;
     try {
-      const blob = await exportReportCsv({
-        from: date,
-        to: date,
-        mealType: mealType || undefined,
-        customerType: customerType || undefined,
-        status: status || undefined,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `tiffino-report-${date}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast.success('Report exported', `tiffino-report-${date}.csv`);
+      win = reservePrintWindow(); // must happen before any await (pop-up rules)
     } catch (err) {
+      toast.error('Could not open the PDF', err instanceof Error ? err.message : undefined);
+      return;
+    }
+    setBusy(true);
+    try {
+      const report = await load();
+      fillPrintWindow(win, buildTableReportHtml(report));
+      toast.success(doneTitle, 'Choose “Save as PDF” in the print dialog.');
+    } catch (err) {
+      win.close();
       toast.apiError(err, 'Export failed');
     } finally {
-      setExporting(false);
+      setBusy(false);
     }
   };
 
-  const handleCustomerSummary = async () => {
-    setExportingSummary(true);
-    try {
-      const blob = await exportCustomerSummaryCsv();
-      const filename = `tiffino-customer-summary-${today}.csv`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast.success('Customer summary exported', filename);
-    } catch (err) {
-      toast.apiError(err, 'Export failed');
-    } finally {
-      setExportingSummary(false);
-    }
-  };
+  const handleExport = () =>
+    openPdf(
+      () =>
+        getOrdersReportTable({
+          from: date,
+          to: date,
+          mealType: mealType || undefined,
+          customerType: customerType || undefined,
+          status: status || undefined,
+        }),
+      setExporting,
+      'Report PDF ready',
+    );
+
+  const handleCustomerSummary = () =>
+    openPdf(getCustomerSummaryTable, setExportingSummary, 'Customer summary PDF ready');
 
   return (
     <div>
@@ -139,7 +142,7 @@ export function ReportsPage() {
               ) : (
                 <Download className="h-4 w-4" />
               )}
-              Export CSV
+              Export PDF
             </button>
             <button
               type="button"
@@ -153,7 +156,7 @@ export function ReportsPage() {
               ) : (
                 <Download className="h-4 w-4" />
               )}
-              Customer summary CSV
+              Customer summary PDF
             </button>
           </>
         }
@@ -175,6 +178,7 @@ export function ReportsPage() {
             <option value="">All types</option>
             <option value="regular">Regular</option>
             <option value="occasional">Occasional</option>
+            <option value="office">Office</option>
           </select>
         </div>
         <div>

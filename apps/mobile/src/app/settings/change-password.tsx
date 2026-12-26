@@ -2,7 +2,7 @@ import { changePasswordSchema } from '@tiffino/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, Text } from 'react-native';
 
 import { errorMessage } from '@/components/error-state';
 import { FormField } from '@/components/form-field';
@@ -57,7 +57,7 @@ export default function ChangePasswordScreen() {
   return (
     <Screen title="Change password">
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         className="flex-1">
         <ScrollView
           contentContainerStyle={{ padding: 16, paddingBottom: 48 }}

@@ -11,7 +11,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   Text,
@@ -314,7 +313,7 @@ export default function CookLedgerScreen() {
 
       {/* Add-entry sheet */}
       <Modal visible={addOpen} transparent animationType="slide" onRequestClose={() => setAddOpen(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
+        <KeyboardAvoidingView behavior="padding" className="flex-1">
           <Pressable className="flex-1 bg-charcoal/50" accessibilityLabel="Close" onPress={() => setAddOpen(false)} />
           <View className="rounded-t-3xl bg-cream px-5 pb-10 pt-3">
             <View className="mb-3 h-1.5 w-12 self-center rounded-full bg-charcoal/15" />

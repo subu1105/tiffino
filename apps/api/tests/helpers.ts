@@ -85,7 +85,7 @@ export async function createCustomerVia(
   overrides: Partial<{
     fullName: string;
     mobile: string;
-    type: 'regular' | 'occasional';
+    type: 'regular' | 'occasional' | 'office';
     lunchPrice: number;
     dinnerPrice: number;
     status: 'active' | 'inactive';

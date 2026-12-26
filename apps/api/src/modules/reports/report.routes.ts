@@ -43,16 +43,11 @@ reportRouter.get(
   }),
 );
 
-/** All-time customer-wise ledger CSV: tiffin counts + billed/paid/pending. */
+/** All-time customer-wise ledger (rendered to PDF by the client): tiffin counts + billed/paid/pending. */
 reportRouter.get(
   '/customer-summary/export',
   asyncHandler(async (_req: Request, res: Response) => {
-    const { filename, csv } = await reportService.customerSummaryCsv();
-    res
-      .status(200)
-      .setHeader('Content-Type', 'text/csv; charset=utf-8')
-      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-      .send(csv);
+    ok(res, await reportService.customerSummaryReport());
   }),
 );
 
@@ -60,11 +55,6 @@ reportRouter.get(
   '/export',
   validate({ query: exportReportQuerySchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    const { filename, csv } = await reportService.exportCsv(getQuery(req, exportReportQuerySchema));
-    res
-      .status(200)
-      .setHeader('Content-Type', 'text/csv; charset=utf-8')
-      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-      .send(csv);
+    ok(res, await reportService.exportReport(getQuery(req, exportReportQuerySchema)));
   }),
 );

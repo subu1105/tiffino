@@ -81,16 +81,26 @@ describe('expense book', () => {
     expect(book.body.data.grandTotal).toBe(1630);
   });
 
-  it('exports the book as CSV', async () => {
+  it('exports the book as a table report (rendered to PDF by the client)', async () => {
     const res = await request(app)
       .get(`/api/expenses/export?from=${YESTERDAY}&to=${TODAY}`)
       .set(auth(owner));
     expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toContain('text/csv');
-    const lines = res.text.trim().split('\r\n');
-    expect(lines[0]).toBe('Date,Item,Amount (INR),Notes,Recorded By');
-    expect(lines).toHaveLength(5); // header + 4 expenses
-    expect(res.text).toContain('Gas cylinder,850');
+    const report = res.body.data;
+    expect(report.title).toBe('Expense Book');
+    expect(report.columns.map((c: { label: string }) => c.label)).toEqual([
+      'Date',
+      'Item',
+      'Amount (₹)',
+      'Notes',
+      'Recorded by',
+    ]);
+    expect(report.rows).toHaveLength(4);
+    const gas = report.rows.find((r: (string | number)[]) => r[1] === 'Gas cylinder');
+    expect(gas[2]).toBe(850);
+    expect(report.totalRow[2]).toBe(
+      report.rows.reduce((s: number, r: (string | number)[]) => s + (r[2] as number), 0),
+    );
   });
 });
 
@@ -257,5 +267,105 @@ describe('cook half-day', () => {
       .set(auth(owner))
       .send({ date: TODAY, status: 'half-day' });
     expect(bad.status).toBe(400);
+  });
+});
+
+describe('monthly fixed costs → profit & loss', () => {
+  // A far-off month keeps these figures clear of the tests above.
+  const pnl = (from: string, to: string) =>
+    request(app).get(`/api/expenses/profit-loss?from=${from}&to=${to}`).set(auth(owner));
+
+  it('spreads room rent and a cylinder over the days of the month', async () => {
+    for (const [item, amount] of [
+      ['Room rent', 15000],
+      ['Gas cylinder', 1500],
+    ] as const) {
+      const res = await request(app)
+        .post('/api/expenses/fixed-costs')
+        .set(auth(owner))
+        .send({ item, amount, month: '2030-01' });
+      expect(res.status).toBe(201);
+      expect(res.body.data).toMatchObject({ item, amount, month: '2030-01', recurring: false, endMonth: null });
+    }
+
+    // Whole month (31 days): the shares add back up to exactly 16,500.
+    const full = await pnl('2030-01-01', '2030-01-31');
+    expect(full.body.data).toMatchObject({
+      revenue: 0,
+      fixedCost: 16500,
+      expense: 16500,
+      profit: -16500,
+      fixedCosts: [
+        { item: 'Room rent', amount: 15000 },
+        { item: 'Gas cylinder', amount: 1500 },
+      ],
+    });
+    // One day carries 16,500 ÷ 31 = 532.
+    expect(full.body.data.byDate[0]).toMatchObject({ date: '2030-01-01', fixedCost: 532, expense: 532, profit: -532 });
+
+    // First 10 days: 16,500 × 10 ÷ 31 = 5,323.
+    const ten = await pnl('2030-01-01', '2030-01-10');
+    expect(ten.body.data.fixedCost).toBe(5323);
+
+    // A one-month cost does not leak into the next month.
+    const feb = await pnl('2030-02-01', '2030-02-28');
+    expect(feb.body.data).toMatchObject({ fixedCost: 0, fixedCosts: [] });
+  });
+
+  it('a repeating cost charges every month until it is stopped', async () => {
+    const created = await request(app)
+      .post('/api/expenses/fixed-costs')
+      .set(auth(owner))
+      .send({ item: 'Wifi', amount: 2800, month: '2030-02', recurring: true });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as string;
+
+    expect((await pnl('2030-01-01', '2030-01-31')).body.data.fixedCost).toBe(16500); // not before it starts
+    expect((await pnl('2030-02-01', '2030-02-28')).body.data.fixedCost).toBe(2800);
+    expect((await pnl('2030-03-01', '2030-03-31')).body.data.fixedCost).toBe(2800);
+    // Range across two months: Feb 15–28 (14/28) + Mar 1–15 (15/31) of 2800.
+    expect((await pnl('2030-02-15', '2030-03-15')).body.data.fixedCost).toBe(
+      Math.round(2800 * (14 / 28) + 2800 * (15 / 31)),
+    );
+
+    const early = await request(app)
+      .patch(`/api/expenses/fixed-costs/${id}/stop`)
+      .set(auth(owner))
+      .send({ endMonth: '2030-01' });
+    expect(early.status).toBe(400);
+
+    const stopped = await request(app)
+      .patch(`/api/expenses/fixed-costs/${id}/stop`)
+      .set(auth(owner))
+      .send({ endMonth: '2030-02' });
+    expect(stopped.status).toBe(200);
+    expect(stopped.body.data.endMonth).toBe('2030-02');
+    expect((await pnl('2030-02-01', '2030-02-28')).body.data.fixedCost).toBe(2800);
+    expect((await pnl('2030-03-01', '2030-03-31')).body.data.fixedCost).toBe(0);
+  });
+
+  it('lists, validates, deletes and enforces permissions', async () => {
+    const list = await request(app).get('/api/expenses/fixed-costs').set(auth(owner));
+    expect(list.status).toBe(200);
+    expect(list.body.data).toHaveLength(3);
+
+    const bad = await request(app)
+      .post('/api/expenses/fixed-costs')
+      .set(auth(owner))
+      .send({ item: 'Rent', amount: 0, month: '2030-13' });
+    expect(bad.status).toBe(400);
+
+    const viewer = await createStaff(app, ['expenses.view'], 'fixed-viewer@test.local');
+    const denied = await request(app)
+      .post('/api/expenses/fixed-costs')
+      .set(auth(viewer))
+      .send({ item: 'Rent', amount: 100, month: '2030-01' });
+    expect(denied.status).toBe(403);
+    expect((await request(app).get('/api/expenses/fixed-costs').set(auth(viewer))).status).toBe(200);
+
+    const rent = list.body.data.find((c: { item: string }) => c.item === 'Room rent');
+    const del = await request(app).delete(`/api/expenses/fixed-costs/${rent.id}`).set(auth(owner));
+    expect(del.status).toBe(200);
+    expect((await pnl('2030-01-01', '2030-01-31')).body.data.fixedCost).toBe(1500);
   });
 });

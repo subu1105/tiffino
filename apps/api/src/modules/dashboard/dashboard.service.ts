@@ -32,6 +32,55 @@ async function mealTotalsForRange(from: string, to: string): Promise<Record<stri
   return Object.fromEntries(agg.map((a) => [a._id, a]));
 }
 
+/** Office accounts (by the customer's CURRENT type, so billed and collected
+ *  always describe the same set of customers). */
+async function officeCustomerIds() {
+  const offices = await Customer.find({ type: 'office' }).select('_id status');
+  return {
+    ids: offices.map((c) => c._id),
+    activeCount: offices.filter((c) => c.status === 'active').length,
+  };
+}
+
+async function officeTotals(
+  ids: unknown[],
+  range?: { from: string; to: string },
+): Promise<{ plates: number; billed: number; collected: number }> {
+  if (ids.length === 0) return { plates: 0, billed: 0, collected: 0 };
+  const [orderAgg, payAgg] = await Promise.all([
+    Order.aggregate<{ _id: null; plates: number; billed: number }>([
+      {
+        $match: {
+          customerId: { $in: ids },
+          active: true,
+          ...(range ? { orderDate: { $gte: range.from, $lte: range.to } } : {}),
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          plates: { $sum: { $ifNull: ['$quantity', 1] } },
+          billed: { $sum: '$price' },
+        },
+      },
+    ]),
+    Payment.aggregate<{ _id: null; sum: number }>([
+      {
+        $match: {
+          customerId: { $in: ids },
+          ...(range ? { paymentDate: { $gte: range.from, $lte: range.to } } : {}),
+        },
+      },
+      { $group: { _id: null, sum: { $sum: '$amount' } } },
+    ]),
+  ]);
+  return {
+    plates: orderAgg[0]?.plates ?? 0,
+    billed: orderAgg[0]?.billed ?? 0,
+    collected: payAgg[0]?.sum ?? 0,
+  };
+}
+
 async function collectedForRange(from: string, to: string): Promise<number> {
   const agg = await Payment.aggregate<{ _id: null; sum: number }>([
     { $match: { paymentDate: { $gte: from, $lte: to } } },
@@ -41,7 +90,8 @@ async function collectedForRange(from: string, to: string): Promise<number> {
 }
 
 export async function summary(date: string): Promise<DashboardSummaryDTO> {
-  const [customerCounts, meals, billedAgg, paidAgg, recentBookings, recentCustomers] =
+  const office = await officeCustomerIds();
+  const [customerCounts, meals, billedAgg, paidAgg, recentBookings, recentCustomers, officeDay, officeAll] =
     await Promise.all([
       Customer.aggregate<{ _id: string; count: number }>([
         { $match: { status: 'active' } },
@@ -57,6 +107,8 @@ export async function summary(date: string): Promise<DashboardSummaryDTO> {
       ]),
       Order.find().sort({ createdAt: -1 }).limit(8),
       Customer.find().sort({ createdAt: -1 }).limit(5),
+      officeTotals(office.ids, { from: date, to: date }),
+      officeTotals(office.ids),
     ]);
 
   const regular = customerCounts.find((c) => c._id === 'regular')?.count ?? 0;
@@ -67,7 +119,7 @@ export async function summary(date: string): Promise<DashboardSummaryDTO> {
 
   return {
     date,
-    activeCustomers: regular + occasional,
+    activeCustomers: regular + occasional + office.activeCount,
     regularCustomers: regular,
     occasionalCustomers: occasional,
     breakfastOrders: breakfast.count,
@@ -76,6 +128,12 @@ export async function summary(date: string): Promise<DashboardSummaryDTO> {
     totalOrders: breakfast.count + lunch.count + dinner.count,
     expectedRevenue: breakfast.revenue + lunch.revenue + dinner.revenue,
     pendingPayments: (billedAgg[0]?.sum ?? 0) - (paidAgg[0]?.sum ?? 0),
+    office: {
+      customers: office.activeCount,
+      plates: officeDay.plates,
+      revenue: officeDay.billed,
+      pending: officeAll.billed - officeAll.collected,
+    },
     recentBookings: recentBookings.map((o) => serializeOrder(o)),
     recentCustomers: recentCustomers.map((c) => {
       const dto = serializeCustomer(c);
@@ -85,9 +143,11 @@ export async function summary(date: string): Promise<DashboardSummaryDTO> {
 }
 
 export async function revenue(range: DateRange): Promise<DashboardRevenueDTO> {
-  const [meals, collected] = await Promise.all([
+  const office = await officeCustomerIds();
+  const [meals, collected, officeRange] = await Promise.all([
     mealTotalsForRange(range.from, range.to),
     collectedForRange(range.from, range.to),
+    officeTotals(office.ids, range),
   ]);
   const breakfast = meals.breakfast ?? { count: 0, revenue: 0 };
   const lunch = meals.lunch ?? { count: 0, revenue: 0 };
@@ -104,6 +164,9 @@ export async function revenue(range: DateRange): Promise<DashboardRevenueDTO> {
     dinnerRevenue: dinner.revenue,
     totalRevenue: breakfast.revenue + lunch.revenue + dinner.revenue,
     collected,
+    officeOrders: officeRange.plates,
+    officeRevenue: officeRange.billed,
+    officeCollected: officeRange.collected,
   };
 }
 

@@ -5,8 +5,12 @@ import {
   cancelOrderSchema,
   createOrderSchema,
   idParamsSchema,
+  kitchenListQuerySchema,
   ordersListQuerySchema,
+  updateOrderPriceSchema,
+  updateOrderNoteSchema,
   updateOrderQuantitySchema,
+  updateOrderSpecialSchema,
   updateOrderStatusSchema,
 } from '@tiffino/shared';
 import { authenticate } from '../../middleware/authenticate';
@@ -49,6 +53,17 @@ orderRouter.get(
   }),
 );
 
+/** The cook's list: one meal's tiffins grouped by delivery location. */
+orderRouter.get(
+  '/kitchen-list',
+  requirePermission('orders.view'),
+  validate({ query: kitchenListQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const query = getQuery(req, kitchenListQuerySchema);
+    ok(res, await orderService.kitchenList(query.date, query.mealType));
+  }),
+);
+
 orderRouter.get(
   '/',
   requirePermission('orders.view'),
@@ -75,6 +90,33 @@ orderRouter.patch(
   validate({ params: idParamsSchema, body: updateOrderQuantitySchema }),
   asyncHandler(async (req: Request, res: Response) => {
     ok(res, await orderService.updateOrderQuantity(req.params.id as string, req.body.quantity, req.user!));
+  }),
+);
+
+orderRouter.patch(
+  '/:id/price',
+  requirePermission('orders.overridePrice'),
+  validate({ params: idParamsSchema, body: updateOrderPriceSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await orderService.updateOrderPrice(req.params.id as string, req.body.unitPrice, req.user!));
+  }),
+);
+
+orderRouter.patch(
+  '/:id/special',
+  requirePermission('orders.overridePrice'),
+  validate({ params: idParamsSchema, body: updateOrderSpecialSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await orderService.updateOrderSpecial(req.params.id as string, req.body, req.user!));
+  }),
+);
+
+orderRouter.patch(
+  '/:id/note',
+  requirePermission('orders.book'),
+  validate({ params: idParamsSchema, body: updateOrderNoteSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await orderService.updateOrderNote(req.params.id as string, req.body.note, req.user!));
   }),
 );
 

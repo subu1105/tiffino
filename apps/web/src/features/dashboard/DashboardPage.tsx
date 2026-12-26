@@ -8,6 +8,7 @@ import {
 } from '@tiffino/shared';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Building2,
   CalendarClock,
   Coffee,
   IndianRupee,
@@ -200,6 +201,25 @@ export function DashboardPage() {
                   sub="All time"
                   to="/payments"
                 />
+                {summary.office.customers > 0 && (
+                  <>
+                    <StatCard
+                      icon={Building2}
+                      label="Office Plates"
+                      value={summary.office.plates}
+                      sub={`${formatINR(summary.office.revenue)} · ${formatBusinessDate(summaryDate)}`}
+                      to="/customers?type=office"
+                    />
+                    <StatCard
+                      icon={Building2}
+                      label="Office Pending"
+                      value={formatINR(summary.office.pending)}
+                      variant={summary.office.pending > 0 ? 'warning' : 'default'}
+                      sub="Office accounts · all time"
+                      to="/customers?type=office"
+                    />
+                  </>
+                )}
               </>
             ) : null}
           </div>
@@ -315,6 +335,17 @@ export function DashboardPage() {
                       {formatINR(revenue.collected)}
                     </dd>
                   </div>
+                  {(revenue.officeOrders > 0 || revenue.officeCollected > 0) && (
+                    <div className="mt-1 rounded-xl border border-[#f1e9dc] px-3 py-2.5">
+                      <dt className="text-xs font-semibold uppercase tracking-wide text-charcoal/50">
+                        Of which office
+                      </dt>
+                      <dd className="tnum mt-1 text-sm text-charcoal">
+                        {revenue.officeOrders} plates · {formatINR(revenue.officeRevenue)} billed ·{' '}
+                        <span className="text-success">{formatINR(revenue.officeCollected)} collected</span>
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               ) : null}
             </div>

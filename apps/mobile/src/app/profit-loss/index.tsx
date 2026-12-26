@@ -1,6 +1,8 @@
 import {
   formatBusinessDate,
   formatINR,
+  formatPercent,
+  percentOf,
   type DateRange,
   type DashboardFilter,
 } from '@tiffino/shared';
@@ -11,8 +13,10 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { Chip } from '@/components/chip';
 import { EmptyState } from '@/components/empty-state';
 import { ErrorState } from '@/components/error-state';
+import { FixedCostsSection } from '@/components/fixed-costs-section';
 import { LoadingList } from '@/components/loading-list';
 import { PeriodSheet } from '@/components/period-sheet';
+import { ProfitLossInsights } from '@/components/profit-loss-insights';
 import { Screen } from '@/components/screen';
 import { fetchProfitLoss } from '@/lib/queries';
 import { useCan } from '@/providers/auth';
@@ -93,6 +97,11 @@ export default function ProfitLossScreen() {
                   {inProfit ? '+' : '−'}
                   {formatINR(Math.abs(profit))}
                 </Text>
+                {data.revenue > 0 ? (
+                  <Text className="mt-0.5 text-xs font-bold text-white/80">
+                    {formatPercent(Math.abs(percentOf(profit, data.revenue) ?? 0))} of revenue
+                  </Text>
+                ) : null}
                 <View className="mt-4 flex-row" style={{ gap: 12 }}>
                   <View className="flex-1 rounded-xl bg-white/10 p-3">
                     <Text className="text-[10px] font-bold uppercase tracking-wider text-white/70">
@@ -109,14 +118,23 @@ export default function ProfitLossScreen() {
                     <Text className="mt-0.5 text-base font-extrabold text-white">
                       {formatINR(data.expense)}
                     </Text>
-                    {data.cookWage > 0 ? (
+                    {data.cookWage > 0 || data.fixedCost > 0 ? (
                       <Text className="mt-0.5 text-[10px] text-white/60">
-                        incl. cook {formatINR(data.cookWage)}
+                        incl.{' '}
+                        {[
+                          data.cookWage > 0 ? `cook ${formatINR(data.cookWage)}` : '',
+                          data.fixedCost > 0 ? `fixed ${formatINR(data.fixedCost)}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </Text>
                     ) : null}
                   </View>
                 </View>
               </View>
+
+              <ProfitLossInsights pnl={data} />
+              <FixedCostsSection canRecord={can('expenses.record')} />
 
               {activeDays.length > 1 ? (
                 <Text className="mt-5 px-4 text-[11px] font-extrabold uppercase tracking-wider text-charcoal/50">
@@ -126,10 +144,9 @@ export default function ProfitLossScreen() {
             </>
           }
           ListEmptyComponent={
-            <EmptyState
-              title="Nothing in this range"
-              message="No bookings or expenses on these dates."
-            />
+            <Text className="mt-6 px-4 text-center text-sm text-charcoal/50">
+              No bookings or expenses on these dates.
+            </Text>
           }
           renderItem={({ item: p }) => {
             const dayProfit = p.profit;
@@ -143,6 +160,7 @@ export default function ProfitLossScreen() {
                   <Text className="mt-0.5 text-xs text-charcoal/55">
                     Revenue {formatINR(p.revenue)} · Expenses {formatINR(p.expense)}
                     {p.cookWage > 0 ? ` (cook ${formatINR(p.cookWage)})` : ''}
+                    {p.fixedCost > 0 ? ` (fixed ${formatINR(p.fixedCost)})` : ''}
                   </Text>
                 </View>
                 <Text

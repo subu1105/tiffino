@@ -32,7 +32,7 @@ export function CustomerSelect({
 
   const { data, isFetching } = useQuery({
     queryKey: ['customer-search', debouncedQ],
-    queryFn: () => listCustomers({ q: debouncedQ, status: 'active', limit: 20, page: 1 }),
+    queryFn: () => listCustomers({ q: debouncedQ, status: 'active', limit: 100, page: 1 }),
     enabled: open && !disabled,
   });
 
@@ -108,6 +108,11 @@ export function CustomerSelect({
                 <span className="tnum shrink-0 text-xs text-charcoal/45">{c.mobile}</span>
               </button>
             ))
+          )}
+          {data?.meta && data.meta.total > options.length && (
+            <p className="border-t border-[#f6f0e6] px-3.5 py-2 text-xs text-charcoal/50">
+              Showing {options.length} of {data.meta.total} — type a name or mobile to find the rest.
+            </p>
           )}
         </div>
       )}

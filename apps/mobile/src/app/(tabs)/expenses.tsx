@@ -11,7 +11,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   Text,
@@ -29,8 +28,9 @@ import { PeriodSheet } from '@/components/period-sheet';
 import { PrimaryButton } from '@/components/primary-button';
 import { Screen } from '@/components/screen';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
-import { addExpense, deleteExpense, fetchExpenseBook, fetchExpenseCsv } from '@/lib/queries';
-import { shareFile } from '@/lib/share-file';
+import { PdfReadySheet } from '@/components/pdf-ready-sheet';
+import { addExpense, deleteExpense, fetchExpenseBook, fetchExpensesTable } from '@/lib/queries';
+import { prepareTableReportFile } from '@/lib/statement-pdf';
 import { useCan } from '@/providers/auth';
 import { useToast } from '@/providers/toast';
 
@@ -122,22 +122,16 @@ export default function ExpensesScreen() {
   };
 
   const [exporting, setExporting] = useState(false);
-  const exportCsv = () => {
+  const [pdfSheet, setPdfSheet] = useState<Awaited<ReturnType<typeof prepareTableReportFile>> | null>(
+    null,
+  );
+  const exportPdf = () => {
     void (async () => {
       setExporting(true);
       try {
-        const csv = await fetchExpenseCsv(range.from, range.to);
-        const result = await shareFile({
-          contents: csv,
-          filename: `tiffino-expenses-${range.from}-to-${range.to}.csv`,
-          mimeType: 'text/csv',
-          fallbackText: 'TIFFINO expenses CSV: file sharing failed — use the web console instead.',
-        });
-        if (result === 'text') {
-          toast.show('File sharing failed — download from the web console instead.', 'info');
-        }
+        setPdfSheet(await prepareTableReportFile(await fetchExpensesTable(range.from, range.to)));
       } catch (err) {
-        toast.show(`Export failed — ${errorMessage(err)}`, 'error');
+        toast.show(`PDF export failed — ${errorMessage(err)}`, 'error');
       } finally {
         setExporting(false);
       }
@@ -158,19 +152,19 @@ export default function ExpensesScreen() {
     <Screen
       title="Expense book"
       subtitle={`${formatBusinessDate(range.from)} – ${formatBusinessDate(range.to)}`}>
-      {/* Range chips + CSV — one slim row */}
+      {/* Range chips + PDF — one slim row */}
       <View className="mt-2 flex-row items-center px-4" style={{ gap: 8 }}>
         <Chip label="Week" selected={rangeKey === 'this-week'} onPress={() => setRangeKey('this-week')} />
         <Chip label="Month" selected={rangeKey === 'this-month'} onPress={() => setRangeKey('this-month')} />
         <Chip label="Custom" selected={rangeKey === 'custom'} onPress={() => setCustomOpen(true)} />
         <View className="flex-1" />
         <Pressable
-          onPress={exportCsv}
+          onPress={exportPdf}
           disabled={exporting}
           accessibilityRole="button"
-          accessibilityLabel="Download CSV"
+          accessibilityLabel="Download PDF"
           className="min-h-[36px] items-center justify-center rounded-full bg-forest-800 px-3 active:opacity-90">
-          <Text className="text-xs font-extrabold text-cream">{exporting ? '…' : '⬇ CSV'}</Text>
+          <Text className="text-xs font-extrabold text-cream">{exporting ? '…' : '⬇ PDF'}</Text>
         </Pressable>
       </View>
 
@@ -298,7 +292,7 @@ export default function ExpensesScreen() {
 
       {/* Add-expense sheet */}
       <Modal visible={addOpen} transparent animationType="slide" onRequestClose={() => setAddOpen(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
+        <KeyboardAvoidingView behavior="padding" className="flex-1">
           <Pressable className="flex-1 bg-charcoal/50" accessibilityLabel="Close" onPress={() => setAddOpen(false)} />
           <View className="rounded-t-3xl bg-cream px-5 pb-10 pt-3">
             <View className="mb-3 h-1.5 w-12 self-center rounded-full bg-charcoal/15" />
@@ -372,6 +366,14 @@ export default function ExpensesScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      <PdfReadySheet
+        ready={pdfSheet?.ready ?? null}
+        title="Expenses PDF ready ✓"
+        subtitle={pdfSheet?.subtitle}
+        lines={pdfSheet?.lines}
+        onClose={() => setPdfSheet(null)}
+      />
     </Screen>
   );
 }

@@ -17,10 +17,31 @@ import type {
   UserDTO,
 } from '@tiffino/shared';
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000';
+const ENV_API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+/** In development the laptop's IP changes with every WiFi/hotspot, and a stale
+ *  IP in .env left the app waiting on a server that was not there. The phone
+ *  already knows the laptop's current address — it loaded the app from it — so
+ *  use that host for the API too. Release builds and https URLs are untouched. */
+function resolveApiUrl(): string {
+  if (!__DEV__ || ENV_API_URL.startsWith('https://')) return ENV_API_URL;
+  const port = ENV_API_URL.match(/:(\d+)\/?$/)?.[1] ?? '4000';
+  const devHost =
+    Platform.OS === 'web'
+      ? globalThis.location?.hostname
+      : Constants.expoConfig?.hostUri?.split(':')[0];
+  // Only a plain LAN address — a tunnel hostname cannot reach port 4000.
+  if (devHost && (devHost === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(devHost))) {
+    return `http://${devHost}:${port}`;
+  }
+  return ENV_API_URL;
+}
+
+export const API_URL = resolveApiUrl();
 
 const REFRESH_TOKEN_KEY = 'tiffino_refresh_token';
 const CACHED_USER_KEY = 'tiffino_cached_user';
@@ -131,7 +152,85 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-api.interceptors.request.use((config) => {
+/* ---------------- server wake-up ----------------
+ * The API runs on a host that puts it to sleep after ~15 idle minutes; the
+ * first request afterwards takes up to a minute while it boots. Without this,
+ * every screen's first call hit the 20 s timeout and showed an error. Instead,
+ * one patient /health ping wakes the server and all other requests queue
+ * behind it, while <ServerWakingBanner> tells the user what is happening. */
+
+const IDLE_BEFORE_SLEEP_MS = 12 * 60 * 1000;
+const WAKE_ATTEMPT_TIMEOUT_MS = 45_000;
+const WAKE_ATTEMPTS = 2;
+/** Faster than this and the server was already awake — don't flash the banner. */
+const BANNER_DELAY_MS = 2500;
+
+let lastServerContactAt = 0;
+let wakeInFlight: Promise<void> | null = null;
+/** 'waking' = waiting for the first answer; 'unreachable' = gave up (no
+ *  internet, wrong address, or the server is down) until the next contact. */
+export type ServerState = 'ok' | 'waking' | 'unreachable';
+let waking: ServerState = 'ok';
+const wakingListeners = new Set<() => void>();
+
+function setWaking(next: ServerState): void {
+  if (waking === next) return;
+  waking = next;
+  wakingListeners.forEach((l) => l());
+}
+
+export function subscribeServerWaking(listener: () => void): () => void {
+  wakingListeners.add(listener);
+  return () => wakingListeners.delete(listener);
+}
+
+export function getServerState(): ServerState {
+  return waking;
+}
+
+function noteServerContact(): void {
+  lastServerContactAt = Date.now();
+  setWaking('ok');
+}
+
+/** Resolves once the server answers (or we give up — the real request then
+ *  fails with its usual error). Single-flight; a no-op while the server is warm. */
+export function ensureServerAwake(): Promise<void> {
+  if (Date.now() - lastServerContactAt < IDLE_BEFORE_SLEEP_MS) return Promise.resolve();
+  if (!wakeInFlight) {
+    wakeInFlight = (async () => {
+      const bannerTimer = setTimeout(() => setWaking('waking'), BANNER_DELAY_MS);
+      let reached = false;
+      try {
+        for (let attempt = 0; attempt < WAKE_ATTEMPTS; attempt += 1) {
+          try {
+            await axios.get(`${API_URL}/api/health`, { timeout: WAKE_ATTEMPT_TIMEOUT_MS });
+            reached = true;
+            return;
+          } catch (err) {
+            // Any HTTP answer means the server is up; only silence means asleep.
+            if (axios.isAxiosError(err) && err.response) {
+              reached = true;
+              return;
+            }
+            // Refused instantly (no server at that address / no internet):
+            // waiting longer will not help, so stop instead of sitting ~90 s.
+            if (axios.isAxiosError(err) && err.code !== 'ECONNABORTED') break;
+          }
+        }
+      } finally {
+        clearTimeout(bannerTimer);
+        if (reached) noteServerContact();
+        else setWaking('unreachable');
+        wakeInFlight = null;
+      }
+    })();
+  }
+  return wakeInFlight;
+}
+
+api.interceptors.request.use(async (config) => {
+  await ensureServerAwake();
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
   return config;
 });
@@ -146,12 +245,14 @@ export function refreshSession(): Promise<string> {
       if (!refreshToken) {
         throw new ApiError('AUTH_REFRESH_INVALID', 'No refresh token stored', 401);
       }
+      await ensureServerAwake();
       // Raw axios (not `api`) so this request never recurses into the interceptor.
       const res = await axios.post<{ success: true; data: AuthResultDTO }>(
         `${API_URL}/api/auth/refresh`,
         { refreshToken },
         { timeout: 20000 },
       );
+      noteServerContact();
       const data = res.data.data;
       accessToken = data.accessToken;
       // The refresh token ROTATES on every call — always persist the new one.
@@ -170,8 +271,12 @@ interface RetriableConfig extends AxiosRequestConfig {
 }
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    noteServerContact();
+    return response;
+  },
   async (error: AxiosError) => {
+    if (error.response) noteServerContact();
     const config = error.config as RetriableConfig | undefined;
     const url = config?.url ?? '';
     const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/refresh');

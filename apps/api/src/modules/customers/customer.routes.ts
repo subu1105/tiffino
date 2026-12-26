@@ -39,6 +39,14 @@ customerRouter.get(
 );
 
 customerRouter.get(
+  '/locations',
+  requirePermission('customers.view'),
+  asyncHandler(async (_req: Request, res: Response) => {
+    ok(res, await customerService.listLocations());
+  }),
+);
+
+customerRouter.get(
   '/:id',
   requirePermission('customers.view'),
   validate({ params: idParamsSchema }),

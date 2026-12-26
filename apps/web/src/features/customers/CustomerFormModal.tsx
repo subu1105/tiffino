@@ -6,10 +6,15 @@ import {
   updateCustomerPricesSchema,
   updateCustomerSchema,
 } from '@tiffino/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { fieldErrorsFromDetails, isApiError } from '../../api/client';
-import { createCustomer, updateCustomer, updateCustomerPrices } from '../../api/endpoints';
+import {
+  createCustomer,
+  getLocations,
+  updateCustomer,
+  updateCustomerPrices,
+} from '../../api/endpoints';
 import { FormField } from '../../components/FormField';
 import { Modal } from '../../components/Modal';
 import { Spinner } from '../../components/Spinner';
@@ -50,6 +55,11 @@ export function CustomerFormModal({
   const [fullName, setFullName] = useState(customer?.fullName ?? '');
   const [mobile, setMobile] = useState(customer?.mobile ?? '');
   const [address, setAddress] = useState(customer?.address ?? '');
+  const [location, setLocation] = useState(customer?.location ?? '');
+  const [dinnerLocation, setDinnerLocation] = useState(customer?.dinnerLocation ?? '');
+  const [breakfastLocation, setBreakfastLocation] = useState(customer?.breakfastLocation ?? '');
+  const [cookNote, setCookNote] = useState(customer?.cookNote ?? '');
+  const locationsQuery = useQuery({ queryKey: ['customers', 'locations'], queryFn: getLocations });
   const [type, setType] = useState<CustomerType>(customer?.type ?? 'regular');
   const [breakfastPrice, setBreakfastPrice] = useState(
     customer && customer.breakfastPrice > 0 ? String(customer.breakfastPrice) : '',
@@ -84,6 +94,10 @@ export function CustomerFormModal({
           fullName: fullName.trim(),
           mobile,
           address: address.trim(),
+          location: location.trim(),
+          dinnerLocation: dinnerLocation.trim(),
+          breakfastLocation: breakfastLocation.trim(),
+          cookNote: cookNote.trim(),
           type,
           joiningDate,
           notes: notes.trim(),
@@ -98,6 +112,10 @@ export function CustomerFormModal({
         fullName: fullName.trim(),
         mobile,
         address: address.trim(),
+        location: location.trim(),
+        dinnerLocation: dinnerLocation.trim(),
+        breakfastLocation: breakfastLocation.trim(),
+        cookNote: cookNote.trim(),
         type,
         // Blank breakfast = customer doesn't take breakfast (price 0).
         breakfastPrice: breakfastPrice.trim() === '' ? 0 : numberOrUndefined(breakfastPrice),
@@ -223,9 +241,60 @@ export function CustomerFormModal({
         </FormField>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField label="Location (lunch / all meals)" error={errors.location}>
+            <input
+              className="input"
+              list="customer-locations"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="e.g. 22 Godam"
+              maxLength={60}
+            />
+            <datalist id="customer-locations">
+              {(locationsQuery.data ?? []).map((l) => (
+                <option key={l} value={l} />
+              ))}
+            </datalist>
+          </FormField>
+          <FormField label="Add-on for cook" error={errors.cookNote}>
+            <input
+              className="input"
+              value={cookNote}
+              onChange={(e) => setCookNote(e.target.value)}
+              placeholder="e.g. 5 roti"
+              maxLength={200}
+            />
+          </FormField>
+        </div>
+
+        {/* Only when a meal goes somewhere else (lunch at office, dinner at home). */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField label="Dinner location (if different)" error={errors.dinnerLocation}>
+            <input
+              className="input"
+              list="customer-locations"
+              value={dinnerLocation}
+              onChange={(e) => setDinnerLocation(e.target.value)}
+              placeholder={location.trim() ? `Same as ${location.trim()}` : 'Same as location'}
+              maxLength={60}
+            />
+          </FormField>
+          <FormField label="Breakfast location (if different)" error={errors.breakfastLocation}>
+            <input
+              className="input"
+              list="customer-locations"
+              value={breakfastLocation}
+              onChange={(e) => setBreakfastLocation(e.target.value)}
+              placeholder={location.trim() ? `Same as ${location.trim()}` : 'Same as location'}
+              maxLength={60}
+            />
+          </FormField>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FormField label="Type *" error={errors.type}>
             <div className="flex gap-2">
-              {(['regular', 'occasional'] as const).map((t) => (
+              {(['regular', 'occasional', 'office'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"

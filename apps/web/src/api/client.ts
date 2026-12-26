@@ -238,8 +238,3 @@ export async function apiDelete<T>(url: string): Promise<T> {
   return res.data.data;
 }
 
-/** For CSV export — the response is a raw attachment, not the JSON envelope. */
-export async function apiGetBlob(url: string, params?: Params): Promise<Blob> {
-  const res = await api.get<Blob>(url, { params: clean(params), responseType: 'blob' });
-  return res.data;
-}

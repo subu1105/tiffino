@@ -182,15 +182,18 @@ describe('reports', () => {
       .get('/api/reports/customer-summary/export')
       .set(auth(owner));
     expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toContain('text/csv');
-    const lines = res.text.trim().split('\r\n');
-    expect(lines[0]).toBe(
-      'Customer,Mobile,Type,Status,Breakfast Tiffins,Lunch Tiffins,Dinner Tiffins,Total Tiffins,Total Amount (INR),Paid (INR),Pending (INR)',
-    );
+    const report = res.body.data;
+    expect(report.title).toBe('Customer Summary');
+    expect(report.columns).toHaveLength(11);
     // Rahul: lunch + dinner active = 2 tiffins, billed 150, paid 100, pending 50.
-    expect(lines).toContain('Rahul Sharma,9876500040,regular,active,0,1,1,2,150,100,50');
+    expect(report.rows).toContainEqual([
+      'Rahul Sharma', '9876500040', 'Regular', 'Active', 0, 1, 1, 2, 150, 100, 50,
+    ]);
     // Amit's only order is cancelled → everything zero.
-    expect(lines).toContain('Amit Verma,9876500041,occasional,active,0,0,0,0,0,0,0');
+    expect(report.rows).toContainEqual([
+      'Amit Verma', '9876500041', 'Occasional', 'Active', 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    expect(report.totalRow.slice(8)).toEqual([150, 100, 50]);
   });
 
   it('statement record: server-computed numbers, listed per customer', async () => {
@@ -320,18 +323,24 @@ describe('reports', () => {
     expect(after.body.data.length).toBe(before.body.data.length - 1);
   });
 
-  it('CSV export ships a well-formed attachment', async () => {
+  it('orders export returns a table report (rendered to PDF by the client)', async () => {
     const res = await request(app)
       .get(`/api/reports/export?from=${TODAY}&to=${TODAY}`)
       .set(auth(owner));
     expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toContain('text/csv');
-    expect(res.headers['content-disposition']).toContain('attachment');
-    const lines = res.text.trim().split('\r\n');
-    expect(lines[0]).toBe(
-      'Date,Meal,Customer,Mobile,Customer Type,Qty,Unit (INR),Price (INR),Status',
-    );
-    expect(lines).toHaveLength(4); // header + 3 orders (incl. cancelled, marked as such)
-    expect(res.text).toContain('cancelled');
+    const report = res.body.data;
+    expect(report.title).toBe('Orders Report');
+    expect(report.filename).toBe(`tiffino-orders-${TODAY}-to-${TODAY}`);
+    expect(report.columns.map((c: { label: string }) => c.label)).toEqual([
+      'Date', 'Meal', 'Customer', 'Mobile', 'Type', 'Qty', 'Rate', 'Price (₹)', 'Status',
+    ]);
+    expect(report.rows).toHaveLength(3); // 3 orders, incl. the cancelled one (marked as such)
+    const statuses = report.rows.map((r: (string | number)[]) => r[8]);
+    expect(statuses).toContain('Cancelled');
+    // The cancelled order is listed but left out of the totals.
+    const liveAmount = report.rows
+      .filter((r: (string | number)[]) => r[8] !== 'Cancelled')
+      .reduce((s: number, r: (string | number)[]) => s + (r[7] as number), 0);
+    expect(report.totalRow[7]).toBe(liveAmount);
   });
 });

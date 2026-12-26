@@ -10,8 +10,9 @@ import { PeriodSheet } from '@/components/period-sheet';
 import { PrimaryButton } from '@/components/primary-button';
 import { Screen } from '@/components/screen';
 import { StatusBadge } from '@/components/status-badge';
-import { fetchCustomerSummaryCsv, fetchDailyReport, fetchReportCsv } from '@/lib/queries';
-import { shareFile } from '@/lib/share-file';
+import { PdfReadySheet } from '@/components/pdf-ready-sheet';
+import { fetchCustomerSummaryTable, fetchDailyReport, fetchOrdersReportTable } from '@/lib/queries';
+import { prepareTableReportFile } from '@/lib/statement-pdf';
 import { useCan } from '@/providers/auth';
 import { useToast } from '@/providers/toast';
 
@@ -38,22 +39,17 @@ export default function DailyReportScreen() {
 
   const report = reportQuery.data;
 
-  const exportCsv = (from: string, to: string) => {
+  const [pdfSheet, setPdfSheet] = useState<Awaited<ReturnType<typeof prepareTableReportFile>> | null>(
+    null,
+  );
+
+  const exportPdf = (from: string, to: string) => {
     void (async () => {
       setExporting(true);
       try {
-        const csv = await fetchReportCsv(from, to);
-        const result = await shareFile({
-          contents: csv,
-          filename: `tiffino-orders-${from}-to-${to}.csv`,
-          mimeType: 'text/csv',
-          fallbackText: `TIFFINO orders CSV (${from} → ${to}): file sharing failed on this device — download it from the web console's Reports page.`,
-        });
-        if (result === 'text') {
-          toast.show('File sharing failed — download the CSV from the web console instead.', 'info');
-        }
+        setPdfSheet(await prepareTableReportFile(await fetchOrdersReportTable(from, to)));
       } catch (err) {
-        toast.show(`CSV export failed — ${errorMessage(err)}`, 'error');
+        toast.show(`PDF export failed — ${errorMessage(err)}`, 'error');
       } finally {
         setExporting(false);
       }
@@ -62,24 +58,14 @@ export default function DailyReportScreen() {
 
   const [exportingSummary, setExportingSummary] = useState(false);
 
-  /** "Ab tak kisko kitna tiffin gaya" — all-time per-customer ledger CSV. */
+  /** "Ab tak kisko kitna tiffin gaya" — all-time per-customer ledger PDF. */
   const exportCustomerSummary = () => {
     void (async () => {
       setExportingSummary(true);
       try {
-        const csv = await fetchCustomerSummaryCsv();
-        const result = await shareFile({
-          contents: csv,
-          filename: `tiffino-customer-summary-${today}.csv`,
-          mimeType: 'text/csv',
-          fallbackText:
-            "TIFFINO customer summary CSV: file sharing failed on this device — download it from the web console's Reports page.",
-        });
-        if (result === 'text') {
-          toast.show('File sharing failed — download the CSV from the web console instead.', 'info');
-        }
+        setPdfSheet(await prepareTableReportFile(await fetchCustomerSummaryTable()));
       } catch (err) {
-        toast.show(`Export failed — ${errorMessage(err)}`, 'error');
+        toast.show(`PDF export failed — ${errorMessage(err)}`, 'error');
       } finally {
         setExportingSummary(false);
       }
@@ -164,7 +150,7 @@ export default function DailyReportScreen() {
 
           <View className="mx-4 mt-6">
             <PrimaryButton
-              label="⬇︎ DOWNLOAD CSV"
+              label="⬇︎ DOWNLOAD PDF"
               variant="flame"
               compact
               loading={exporting}
@@ -172,11 +158,11 @@ export default function DailyReportScreen() {
             />
           </View>
           <Text className="mt-2 px-4 text-center text-xs text-charcoal/50">
-            Today · week · month — shares as a .csv file
+            Today · week · month — preview, then share the PDF
           </Text>
           <View className="mx-4 mt-3">
             <PrimaryButton
-              label="⬇︎ CUSTOMER SUMMARY CSV"
+              label="⬇︎ CUSTOMER SUMMARY PDF"
               compact
               loading={exportingSummary}
               onPress={exportCustomerSummary}
@@ -190,18 +176,26 @@ export default function DailyReportScreen() {
 
       <PeriodSheet
         visible={exportSheetOpen}
-        title="Download CSV"
-        subtitle="The file opens in the share sheet — WhatsApp, Drive, email, anywhere."
+        title="Download PDF"
+        subtitle="Preview the PDF, then share it — WhatsApp, Drive, email, anywhere."
         presets={[
           { label: 'Today', from: today, to: today },
           { label: 'Week', from: week.from, to: week.to },
           { label: 'Month', from: month.from, to: month.to },
         ]}
-        confirmLabel="Generate CSV"
+        confirmLabel="Generate PDF"
         onPick={(_label, f, t) => {
-          if (f && t) exportCsv(f, t);
+          if (f && t) exportPdf(f, t);
         }}
         onClose={() => setExportSheetOpen(false)}
+      />
+
+      <PdfReadySheet
+        ready={pdfSheet?.ready ?? null}
+        title="PDF ready ✓"
+        subtitle={pdfSheet?.subtitle}
+        lines={pdfSheet?.lines}
+        onClose={() => setPdfSheet(null)}
       />
     </Screen>
   );

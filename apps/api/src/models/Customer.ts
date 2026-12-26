@@ -6,6 +6,13 @@ const customerSchema = new Schema(
     fullName: { type: String, required: true, trim: true },
     mobile: { type: String, required: true, trim: true, unique: true },
     address: { type: String, default: '', trim: true },
+    /** Delivery location / route — Daily Orders and the kitchen list group by it. */
+    location: { type: String, default: '', trim: true },
+    /** Per-meal override when that meal goes elsewhere; '' = same as location. */
+    breakfastLocation: { type: String, default: '', trim: true },
+    dinnerLocation: { type: String, default: '', trim: true },
+    /** Standing add-on for the cook (e.g. "5 roti"). */
+    cookNote: { type: String, default: '', trim: true },
     type: { type: String, enum: CUSTOMER_TYPES, required: true },
     /** Current prices; every change is also recorded in CustomerPriceHistory.
      *  Orders snapshot the price at booking time, so edits never touch history. */

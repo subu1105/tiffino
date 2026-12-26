@@ -4,7 +4,9 @@ import {
   expenseRangeQuerySchema,
   expensesListQuerySchema,
   idParamsSchema,
+  createFixedCostSchema,
   profitLossQuerySchema,
+  stopFixedCostSchema,
   rangeForFilter,
   type DateRange,
 } from '@tiffino/shared';
@@ -55,12 +57,7 @@ expenseRouter.get(
   requirePermission('expenses.view'),
   validate({ query: expenseRangeQuerySchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    const { filename, csv } = await expenseService.exportCsv(getQuery(req, expenseRangeQuerySchema));
-    res
-      .status(200)
-      .setHeader('Content-Type', 'text/csv; charset=utf-8')
-      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-      .send(csv);
+    ok(res, await expenseService.exportReport(getQuery(req, expenseRangeQuerySchema)));
   }),
 );
 
@@ -75,6 +72,43 @@ expenseRouter.get(
       ? rangeForFilter(query.filter)
       : { from: query.from!, to: query.to! };
     ok(res, await expenseService.profitLoss(range));
+  }),
+);
+
+/* Monthly fixed costs (room rent, gas cylinder…) — pro-rated per day in P&L. */
+expenseRouter.get(
+  '/fixed-costs',
+  requirePermission('expenses.view'),
+  asyncHandler(async (_req: Request, res: Response) => {
+    ok(res, await expenseService.listFixedCosts());
+  }),
+);
+
+expenseRouter.post(
+  '/fixed-costs',
+  requirePermission('expenses.record'),
+  validate({ body: createFixedCostSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    created(res, await expenseService.addFixedCost(req.body, req.user!));
+  }),
+);
+
+expenseRouter.patch(
+  '/fixed-costs/:id/stop',
+  requirePermission('expenses.record'),
+  validate({ params: idParamsSchema, body: stopFixedCostSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await expenseService.stopFixedCost(req.params.id as string, req.body.endMonth, req.user!));
+  }),
+);
+
+expenseRouter.delete(
+  '/fixed-costs/:id',
+  requirePermission('expenses.record'),
+  validate({ params: idParamsSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    await expenseService.deleteFixedCost(req.params.id as string, req.user!);
+    ok(res, { message: 'Fixed cost deleted' });
   }),
 );
 

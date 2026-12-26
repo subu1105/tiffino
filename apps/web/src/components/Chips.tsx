@@ -2,13 +2,17 @@ import type { CustomerType, MealType, OrderStatus } from '@tiffino/shared';
 import { Check, Moon, Sun, X } from 'lucide-react';
 import { cls } from '../lib/cls';
 
-/** Customer type pill — regular (forest tint) vs occasional (flame tint). */
+/** Customer type pill — regular (forest), occasional (flame), office (charcoal). */
 export function TypeChip({ type }: { type: CustomerType }) {
   return (
     <span
       className={cls(
         'chip capitalize',
-        type === 'regular' ? 'bg-forest-50 text-forest-700' : 'bg-flame-50 text-flame-700',
+        type === 'regular'
+          ? 'bg-forest-50 text-forest-700'
+          : type === 'office'
+            ? 'bg-charcoal/10 text-charcoal'
+            : 'bg-flame-50 text-flame-700',
       )}
     >
       {type}

@@ -55,7 +55,7 @@ export async function shareCachedFile(
   }
 }
 
-/** Write + share in one go (CSV exports use this). */
+/** Write + share in one go. */
 export async function shareFile(opts: {
   contents: string | Uint8Array;
   filename: string;

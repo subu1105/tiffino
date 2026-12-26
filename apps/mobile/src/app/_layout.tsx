@@ -9,6 +9,7 @@ import { ActivityIndicator, AppState, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ConfirmSheetProvider } from '@/components/confirm-sheet';
+import { ServerWakingBanner } from '@/components/server-waking-banner';
 import { AuthProvider, useAuth } from '@/providers/auth';
 import { ToastProvider } from '@/providers/toast';
 
@@ -91,6 +92,7 @@ export default function RootLayout() {
             <ConfirmSheetProvider>
               <StatusBar style="dark" />
               <RootNavigator />
+              <ServerWakingBanner />
             </ConfirmSheetProvider>
           </ToastProvider>
         </AuthProvider>

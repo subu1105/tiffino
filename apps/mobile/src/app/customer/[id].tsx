@@ -1,4 +1,5 @@
 import {
+  CUSTOMER_TYPE_LABELS,
   formatBusinessDate,
   formatINR,
   rangeForFilter,
@@ -243,7 +244,7 @@ export default function CustomerProfileScreen() {
   return (
     <Screen
       title={customer.fullName}
-      subtitle={`${customer.type === 'regular' ? 'Regular' : 'Occasional'} · ${customer.status}`}
+      subtitle={`${CUSTOMER_TYPE_LABELS[customer.type]} · ${customer.status}`}
       headerRight={
         can('customers.manage') ? (
           <Pressable
@@ -287,6 +288,24 @@ export default function CustomerProfileScreen() {
           </View>
           {customer.address ? (
             <Text className="mt-2 text-sm text-charcoal/60">{customer.address}</Text>
+          ) : null}
+          {customer.location ? (
+            <Text className="mt-1 text-sm font-semibold text-forest-800">📍 {customer.location}</Text>
+          ) : null}
+          {customer.dinnerLocation ? (
+            <Text className="mt-1 text-sm font-semibold text-forest-800">
+              📍 Dinner: {customer.dinnerLocation}
+            </Text>
+          ) : null}
+          {customer.breakfastLocation ? (
+            <Text className="mt-1 text-sm font-semibold text-forest-800">
+              📍 Breakfast: {customer.breakfastLocation}
+            </Text>
+          ) : null}
+          {customer.cookNote ? (
+            <Text className="mt-1 text-sm font-semibold text-flame-600">
+              Cook add-on: {customer.cookNote}
+            </Text>
           ) : null}
           <View className="mt-3 flex-row" style={{ gap: 10 }}>
             {customer.breakfastPrice > 0 ? (

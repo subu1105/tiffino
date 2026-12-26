@@ -144,6 +144,7 @@ export function CustomersPage() {
           >
             {c.mobile}
           </a>
+          {c.location && <span className="block text-[11px] text-charcoal/50">📍 {c.location}</span>}
         </div>
       ),
     },
@@ -230,6 +231,7 @@ export function CustomersPage() {
             ['', 'All'],
             ['regular', 'Regular'],
             ['occasional', 'Occasional'],
+            ['office', 'Office'],
           ] as const).map(([value, label]) => (
             <button
               key={label}
@@ -295,7 +297,10 @@ export function CustomersPage() {
                   {c.fullName}
                   {c.status === 'inactive' && <ActiveBadge active={false} />}
                 </p>
-                <p className="tnum text-[11px] text-charcoal/45">{c.mobile}</p>
+                <p className="tnum text-[11px] text-charcoal/45">
+                  {c.mobile}
+                  {c.location ? ` · ${c.location}` : ''}
+                </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                   <TypeChip type={c.type} />
                   <span className="tnum font-semibold text-charcoal/70">

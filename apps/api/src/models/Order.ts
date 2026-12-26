@@ -13,6 +13,12 @@ const orderSchema = new Schema(
     price: { type: Number, required: true, min: 0 },
     unitPrice: { type: Number, required: true, min: 0 },
     quantity: { type: Number, default: 1, min: 1 },
+    /** Of `quantity`, how many are special thalis billed at specialUnitPrice.
+     *  price = unitPrice × (quantity − specialQuantity) + specialUnitPrice × specialQuantity. */
+    specialQuantity: { type: Number, default: 0, min: 0 },
+    specialUnitPrice: { type: Number, default: 0, min: 0 },
+    /** Message for the cook about this booking only (shown on the kitchen list). */
+    note: { type: String, default: '', trim: true },
     priceOverridden: { type: Boolean, default: false },
     status: { type: String, enum: ORDER_STATUSES, default: 'booked' },
     /** true while booked/prepared/delivered; false once cancelled. Drives the

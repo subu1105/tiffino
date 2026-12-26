@@ -18,7 +18,7 @@ export const expensesListQuerySchema = paginationQuerySchema.extend({
 });
 export type ExpensesListQuery = z.infer<typeof expensesListQuerySchema>;
 
-/** Date-grouped expense book + CSV export share this range query. */
+/** Date-grouped expense book + PDF export share this range query. */
 export const expenseRangeQuerySchema = z
   .object({
     from: businessDateSchema,
@@ -42,3 +42,24 @@ export const profitLossQuerySchema = z
     path: ['from'],
   });
 export type ProfitLossQuery = z.infer<typeof profitLossQuerySchema>;
+
+/** 'YYYY-MM' (Asia/Kolkata business month). */
+export const businessMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
+
+/** A monthly fixed cost (room rent, a gas cylinder…). Profit & loss spreads it
+ *  evenly over the days of its month. `recurring` repeats it every month from
+ *  `month` onward until it is stopped. */
+export const createFixedCostSchema = z
+  .object({
+    item: z.string().trim().min(1, 'What is this cost for?').max(80),
+    amount: z.number().int().min(1).max(10000000),
+    month: businessMonthSchema,
+    recurring: z.boolean().default(false),
+    notes: z.string().trim().max(300).default(''),
+  })
+  .strict();
+export type CreateFixedCostInput = z.infer<typeof createFixedCostSchema>;
+
+/** Stop a recurring cost: `endMonth` is the LAST month it is charged. */
+export const stopFixedCostSchema = z.object({ endMonth: businessMonthSchema }).strict();
+export type StopFixedCostInput = z.infer<typeof stopFixedCostSchema>;

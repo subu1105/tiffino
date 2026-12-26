@@ -31,12 +31,16 @@ export function Chip({
   );
 }
 
-/** Static customer-type tag: [REGULAR] / [OCCASIONAL]. */
-export function TypeTag({ type }: { type: 'regular' | 'occasional' }) {
+/** Static customer-type tag: [REGULAR] / [OCCASIONAL] / [OFFICE]. */
+export function TypeTag({ type }: { type: 'regular' | 'occasional' | 'office' }) {
   return (
     <Text
       className={`overflow-hidden rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-        type === 'regular' ? 'bg-forest-100 text-forest-800' : 'bg-flame-100 text-flame-800'
+        type === 'regular'
+          ? 'bg-forest-100 text-forest-800'
+          : type === 'office'
+            ? 'bg-charcoal/10 text-charcoal'
+            : 'bg-flame-100 text-flame-800'
       }`}>
       {type}
     </Text>

@@ -12,6 +12,7 @@ import {
   ApiError,
   apiPost,
   clearSession,
+  ensureServerAwake,
   getCachedUser,
   getRefreshToken,
   refreshSession,
@@ -51,6 +52,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Cold start: paint instantly from the cached user, then silently refresh.
   useEffect(() => {
     let active = true;
+    // Start waking the (possibly sleeping) server right away — even on the
+    // login screen, so it is ready by the time the user has typed a password.
+    void ensureServerAwake();
     (async () => {
       const [cachedUser, refreshToken] = await Promise.all([getCachedUser(), getRefreshToken()]);
       if (!refreshToken) {

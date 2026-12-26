@@ -5,13 +5,12 @@ import {
   PAYMENT_METHODS,
   type PaymentMethod,
 } from '@tiffino/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -40,7 +39,7 @@ interface PickedCustomer {
   id: string;
   fullName: string;
   mobile: string;
-  type: 'regular' | 'occasional';
+  type: 'regular' | 'occasional' | 'office';
 }
 
 export default function NewPaymentScreen() {
@@ -96,11 +95,22 @@ export default function NewPaymentScreen() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const pickerQuery = useQuery({
+  // Every active customer, a page at a time: the list scrolls inside its own
+  // box and pulls the next page as the end comes near.
+  const pickerQuery = useInfiniteQuery({
     queryKey: ['customers', 'picker', q],
-    queryFn: () => fetchCustomers({ q: q || undefined, status: 'active', limit: 10 }),
+    queryFn: ({ pageParam }) =>
+      fetchCustomers({ q: q || undefined, status: 'active', page: pageParam, limit: 30 }),
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last.meta && last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
     enabled: !picked,
   });
+  const pickerCustomers = pickerQuery.data ? pickerQuery.data.pages.flatMap((p) => p.data) : [];
+  const pickerTotal = pickerQuery.data?.pages[0]?.meta?.total ?? pickerCustomers.length;
+  const loadMoreCustomers = () => {
+    if (pickerQuery.hasNextPage && !pickerQuery.isFetchingNextPage) void pickerQuery.fetchNextPage();
+  };
 
   const submitMutation = useMutation({
     mutationFn: async () => {
@@ -151,7 +161,7 @@ export default function NewPaymentScreen() {
   return (
     <Screen title="Record payment">
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         className="flex-1">
         <ScrollView
           contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
@@ -197,27 +207,57 @@ export default function NewPaymentScreen() {
               <View className="mt-2 overflow-hidden rounded-2xl bg-white">
                 {pickerQuery.isLoading ? (
                   <ActivityIndicator className="my-4" color="#1b4332" />
-                ) : pickerQuery.data && pickerQuery.data.data.length > 0 ? (
-                  pickerQuery.data.data.map((c, idx) => (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => {
-                        setPicked({ id: c.id, fullName: c.fullName, mobile: c.mobile, type: c.type });
-                        setErrors((e) => ({ ...e, customer: '' }));
-                      }}
-                      className={`min-h-[48px] flex-row items-center justify-between px-4 py-2.5 active:bg-cream ${idx > 0 ? 'border-t border-cream' : ''}`}>
-                      <Text className="mr-2 flex-1 text-sm font-semibold text-charcoal" numberOfLines={1}>
-                        {c.fullName}
-                      </Text>
-                      <Text className="text-xs text-charcoal/50">{c.mobile}</Text>
-                    </Pressable>
-                  ))
+                ) : pickerCustomers.length > 0 ? (
+                  <ScrollView
+                    style={{ maxHeight: 340 }}
+                    nestedScrollEnabled
+                    showsVerticalScrollIndicator
+                    persistentScrollbar
+                    keyboardShouldPersistTaps="handled"
+                    scrollEventThrottle={100}
+                    onScroll={({ nativeEvent: e }) => {
+                      const left = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height;
+                      if (left < 200) loadMoreCustomers();
+                    }}>
+                    {pickerCustomers.map((c, idx) => (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => {
+                          setPicked({ id: c.id, fullName: c.fullName, mobile: c.mobile, type: c.type });
+                          setErrors((e) => ({ ...e, customer: '' }));
+                        }}
+                        className={`min-h-[48px] flex-row items-center justify-between px-4 py-2.5 active:bg-cream ${idx > 0 ? 'border-t border-cream' : ''}`}>
+                        <Text className="mr-2 flex-1 text-sm font-semibold text-charcoal" numberOfLines={1}>
+                          {c.fullName}
+                        </Text>
+                        <Text className="text-xs text-charcoal/50">{c.mobile}</Text>
+                      </Pressable>
+                    ))}
+                    {pickerQuery.hasNextPage ? (
+                      <Pressable
+                        onPress={loadMoreCustomers}
+                        accessibilityRole="button"
+                        className="min-h-[48px] items-center justify-center border-t border-cream active:bg-cream">
+                        {pickerQuery.isFetchingNextPage ? (
+                          <ActivityIndicator color="#1b4332" />
+                        ) : (
+                          <Text className="text-sm font-bold text-forest-700">Load more</Text>
+                        )}
+                      </Pressable>
+                    ) : null}
+                  </ScrollView>
                 ) : (
                   <Text className="p-4 text-sm text-charcoal/50">
                     {q ? 'No active customers match.' : 'Type to search active customers.'}
                   </Text>
                 )}
               </View>
+              {pickerCustomers.length > 0 ? (
+                <Text className="mt-1.5 text-[11px] text-charcoal/50">
+                  Showing {pickerCustomers.length} of {pickerTotal} customers
+                  {pickerQuery.hasNextPage ? ' — scroll for more' : ''}
+                </Text>
+              ) : null}
             </View>
           )}
 

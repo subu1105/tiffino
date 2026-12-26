@@ -216,6 +216,21 @@ export default function HomeScreen() {
                 caption="all time"
                 accent
               />
+              {summary && summary.office.customers > 0 ? (
+                <>
+                  <StatCard
+                    label="Office Plates"
+                    value={String(summary.office.plates)}
+                    caption={`${formatINR(summary.office.revenue)} today`}
+                  />
+                  <StatCard
+                    label="Office Pending"
+                    value={formatINR(summary.office.pending)}
+                    caption="office · all time"
+                    accent
+                  />
+                </>
+              ) : null}
             </ScrollView>
 
             {/* Aaj ka hisaab: revenue vs kharcha at a glance */}

@@ -12,13 +12,17 @@ import type {
   CreateCustomerInput,
   CreateOrderInput,
   CreateExpenseInput,
+  CreateFixedCostInput,
   CreatePaymentInput,
   CreateStaffInput,
   CreateStatementInput,
   ExpenseBookDayDTO,
   ExpenseDTO,
+  FixedCostDTO,
   ProfitLossDTO,
   StatementDTO,
+  KitchenListDTO,
+  TableReportDTO,
   CustomerBalanceDTO,
   CustomerDTO,
   CustomerStatsDTO,
@@ -43,7 +47,6 @@ import type {
 import {
   apiDelete,
   apiGet,
-  apiGetBlob,
   apiGetPaged,
   apiPatch,
   apiPost,
@@ -141,6 +144,22 @@ export const updateOrderStatus = (id: string, status: 'prepared' | 'delivered') 
 export const updateOrderQuantity = (id: string, quantity: number) =>
   apiPatch<OrderDTO>(`/orders/${id}/quantity`, { quantity });
 
+export const updateOrderPrice = (id: string, unitPrice: number) =>
+  apiPatch<OrderDTO>(`/orders/${id}/price`, { unitPrice });
+
+/** The cook's list for one meal, grouped by delivery location. */
+export const getKitchenList = (date: string, mealType: MealType) =>
+  apiGet<KitchenListDTO>('/orders/kitchen-list', { date, mealType });
+
+/** Delivery locations already in use — suggestions for the customer form. */
+export const getLocations = () => apiGet<string[]>('/customers/locations');
+
+export const updateOrderNote = (id: string, note: string) =>
+  apiPatch<OrderDTO>(`/orders/${id}/note`, { note });
+
+export const updateOrderSpecial = (id: string, specialQuantity: number, specialUnitPrice: number) =>
+  apiPatch<OrderDTO>(`/orders/${id}/special`, { specialQuantity, specialUnitPrice });
+
 export const cancelOrder = (id: string, reason?: string) =>
   apiPatch<OrderDTO>(`/orders/${id}/cancel`, { reason: reason ?? '' });
 
@@ -213,11 +232,13 @@ export interface ExportReportParams {
   status?: OrderStatus | '';
 }
 
-export const exportReportCsv = (params: ExportReportParams) =>
-  apiGetBlob('/reports/export', params);
+/** Table data for the orders PDF (rendered client-side). */
+export const getOrdersReportTable = (params: ExportReportParams) =>
+  apiGet<TableReportDTO>('/reports/export', params);
 
 /** All-time per-customer ledger: tiffin counts + billed/paid/pending. */
-export const exportCustomerSummaryCsv = () => apiGetBlob('/reports/customer-summary/export');
+export const getCustomerSummaryTable = () =>
+  apiGet<TableReportDTO>('/reports/customer-summary/export');
 
 /* ---------- Statements ---------- */
 
@@ -239,14 +260,25 @@ export const deleteExpense = (id: string) => apiDelete<{ message: string }>(`/ex
 export const getExpenseBook = (from: string, to: string) =>
   apiGet<{ days: ExpenseBookDayDTO[]; grandTotal: number }>('/expenses/book', { from, to });
 
-export const exportExpensesCsv = (from: string, to: string) =>
-  apiGetBlob('/expenses/export', { from, to });
+export const getExpensesTable = (from: string, to: string) =>
+  apiGet<TableReportDTO>('/expenses/export', { from, to });
 
 export const getProfitLoss = (params: {
   filter?: 'today' | 'yesterday' | 'this-week' | 'this-month';
   from?: string;
   to?: string;
 }) => apiGet<ProfitLossDTO>('/expenses/profit-loss', params);
+
+export const getFixedCosts = () => apiGet<FixedCostDTO[]>('/expenses/fixed-costs');
+
+export const addFixedCost = (input: CreateFixedCostInput) =>
+  apiPost<FixedCostDTO>('/expenses/fixed-costs', input);
+
+export const stopFixedCost = (id: string, endMonth: string) =>
+  apiPatch<FixedCostDTO>(`/expenses/fixed-costs/${id}/stop`, { endMonth });
+
+export const deleteFixedCost = (id: string) =>
+  apiDelete<{ message: string }>(`/expenses/fixed-costs/${id}`);
 
 /* ---------- Cook ledger ---------- */
 

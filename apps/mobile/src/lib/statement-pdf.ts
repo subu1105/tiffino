@@ -1,9 +1,11 @@
 import {
   buildStatementHtml,
+  buildTableReportHtml,
   formatINR,
   type OrderDTO,
   type PaymentDTO,
   type StatementDTO,
+  type TableReportDTO,
 } from '@tiffino/shared';
 import type { File } from 'expo-file-system';
 import * as Print from 'expo-print';
@@ -85,4 +87,14 @@ export async function prepareHtmlFile(
     const file = await writeCacheFile(html, filename.replace(/\.pdf$/, '.html'));
     return { file, mimeType: 'text/html', summaryText: fallbackText };
   }
+}
+
+/** Build a table report (orders / customer summary / expenses) into a PDF. */
+export async function prepareTableReportFile(
+  report: TableReportDTO,
+): Promise<{ ready: ReadyFile; subtitle: string; lines: string[] }> {
+  const lines = report.summary.map((s) => `${s.label}: ${s.value}`);
+  const fallbackText = [`🍱 TIFFINO — ${report.title}`, `Period: ${report.periodLabel}`, ...lines].join('\n');
+  const ready = await prepareHtmlFile(buildTableReportHtml(report), `${report.filename}.pdf`, fallbackText);
+  return { ready, subtitle: `${report.title} · ${report.periodLabel}`, lines };
 }

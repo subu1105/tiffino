@@ -60,6 +60,23 @@ export async function createCustomer(
   return serializeCustomer(customer);
 }
 
+/** Every delivery location in use — suggestions for the customer form, so the
+ *  same place is not typed two different ways. */
+export async function listLocations(): Promise<string[]> {
+  const lists = (await Promise.all([
+    Customer.distinct('location'),
+    Customer.distinct('breakfastLocation'),
+    Customer.distinct('dinnerLocation'),
+  ])) as string[][];
+  // One entry per place, whatever the capitalisation.
+  const byKey = new Map<string, string>();
+  for (const l of lists.flat()) {
+    if (typeof l !== 'string' || l.trim() === '') continue;
+    if (!byKey.has(l.trim().toLowerCase())) byKey.set(l.trim().toLowerCase(), l.trim());
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+}
+
 export async function listCustomers(query: CustomersListQuery): Promise<{
   customers: CustomerDTO[];
   total: number;
@@ -69,7 +86,13 @@ export async function listCustomers(query: CustomersListQuery): Promise<{
   if (query.status) filter.status = query.status;
   if (query.q) {
     const safe = query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.$or = [{ fullName: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe } }];
+    filter.$or = [
+      { fullName: { $regex: safe, $options: 'i' } },
+      { mobile: { $regex: safe } },
+      { location: { $regex: safe, $options: 'i' } },
+      { breakfastLocation: { $regex: safe, $options: 'i' } },
+      { dinnerLocation: { $regex: safe, $options: 'i' } },
+    ];
   }
 
   const [customers, total] = await Promise.all([

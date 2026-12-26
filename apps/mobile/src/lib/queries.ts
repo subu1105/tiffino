@@ -22,12 +22,15 @@ import type {
   MealType,
   ExpenseBookDayDTO,
   ExpenseDTO,
+  FixedCostDTO,
   OrderDTO,
   OrderStatisticsDTO,
   PaymentDTO,
   PriceHistoryDTO,
   ProfitLossDTO,
   StatementDTO,
+  KitchenListDTO,
+  TableReportDTO,
 } from '@tiffino/shared';
 import { api, apiDelete, apiGet, apiPatch, apiPost, apiPut, type Enveloped } from '@/lib/api';
 
@@ -55,6 +58,32 @@ export function bookOrder(input: {
   priceOverride?: number;
 }): Promise<OrderDTO> {
   return apiPost<OrderDTO>('/orders', input);
+}
+
+export function updateOrderPrice(orderId: string, unitPrice: number): Promise<OrderDTO> {
+  return apiPatch<OrderDTO>(`/orders/${orderId}/price`, { unitPrice });
+}
+
+/** The cook's list for one meal, grouped by delivery location. */
+export async function fetchKitchenList(date: string, mealType: MealType): Promise<KitchenListDTO> {
+  return (await apiGet<KitchenListDTO>('/orders/kitchen-list', { date, mealType })).data;
+}
+
+/** Delivery locations already in use — suggestions for the customer form. */
+export async function fetchLocations(): Promise<string[]> {
+  return (await apiGet<string[]>('/customers/locations')).data;
+}
+
+export function updateOrderNote(orderId: string, note: string): Promise<OrderDTO> {
+  return apiPatch<OrderDTO>(`/orders/${orderId}/note`, { note });
+}
+
+export function updateOrderSpecial(
+  orderId: string,
+  specialQuantity: number,
+  specialUnitPrice: number,
+): Promise<OrderDTO> {
+  return apiPatch<OrderDTO>(`/orders/${orderId}/special`, { specialQuantity, specialUnitPrice });
 }
 
 export function updateOrderQuantity(orderId: string, quantity: number): Promise<OrderDTO> {
@@ -185,27 +214,16 @@ export async function fetchCustomerOrdersReport(params: {
   return (await apiGet<CustomerOrdersReport>('/reports/customer-orders', clean)).data;
 }
 
-/* ---------------- CSV export ---------------- */
+/* ---------------- PDF table reports ---------------- */
 
-/** Raw CSV text from /reports/export — the response is an attachment, not the
- *  JSON envelope, so it bypasses the envelope helpers. */
-export async function fetchReportCsv(from: string, to: string): Promise<string> {
-  const res = await api.get<string>('/reports/export', {
-    params: { from, to },
-    responseType: 'text',
-    // Stop axios from trying to JSON.parse the CSV body.
-    transformResponse: (data) => data,
-  });
-  return res.data;
+/** Orders in a range as table data — rendered to a PDF on the device. */
+export async function fetchOrdersReportTable(from: string, to: string): Promise<TableReportDTO> {
+  return (await apiGet<TableReportDTO>('/reports/export', { from, to })).data;
 }
 
-/** All-time per-customer ledger CSV: tiffin counts + billed/paid/pending. */
-export async function fetchCustomerSummaryCsv(): Promise<string> {
-  const res = await api.get<string>('/reports/customer-summary/export', {
-    responseType: 'text',
-    transformResponse: (data) => data,
-  });
-  return res.data;
+/** All-time per-customer ledger: tiffin counts + billed/paid/pending. */
+export async function fetchCustomerSummaryTable(): Promise<TableReportDTO> {
+  return (await apiGet<TableReportDTO>('/reports/customer-summary/export')).data;
 }
 
 /* ---------------- statements ---------------- */
@@ -258,13 +276,8 @@ export async function fetchExpenseBook(
   ).data;
 }
 
-export async function fetchExpenseCsv(from: string, to: string): Promise<string> {
-  const res = await api.get<string>('/expenses/export', {
-    params: { from, to },
-    responseType: 'text',
-    transformResponse: (data) => data,
-  });
-  return res.data;
+export async function fetchExpensesTable(from: string, to: string): Promise<TableReportDTO> {
+  return (await apiGet<TableReportDTO>('/expenses/export', { from, to })).data;
 }
 
 export async function fetchProfitLoss(params: {
@@ -273,6 +286,29 @@ export async function fetchProfitLoss(params: {
   to?: string;
 }): Promise<ProfitLossDTO> {
   return (await apiGet<ProfitLossDTO>('/expenses/profit-loss', params)).data;
+}
+
+/* ---------------- monthly fixed costs (rent, cylinder…) ---------------- */
+
+export async function fetchFixedCosts(): Promise<FixedCostDTO[]> {
+  return (await apiGet<FixedCostDTO[]>('/expenses/fixed-costs')).data;
+}
+
+export function addFixedCost(input: {
+  item: string;
+  amount: number;
+  month: string;
+  recurring: boolean;
+}): Promise<FixedCostDTO> {
+  return apiPost<FixedCostDTO>('/expenses/fixed-costs', { notes: '', ...input });
+}
+
+export function stopFixedCost(id: string, endMonth: string): Promise<FixedCostDTO> {
+  return apiPatch<FixedCostDTO>(`/expenses/fixed-costs/${id}/stop`, { endMonth });
+}
+
+export function deleteFixedCost(id: string): Promise<{ message: string }> {
+  return apiDelete<{ message: string }>(`/expenses/fixed-costs/${id}`);
 }
 
 /* ---------------- cook ledger ---------------- */

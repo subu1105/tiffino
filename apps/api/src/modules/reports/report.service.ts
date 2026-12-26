@@ -7,13 +7,19 @@ import type {
   ExportReportQuery,
   OrderDTO,
   RevenueReportDTO,
+  TableReportDTO,
 } from '@tiffino/shared';
-import { todayBusinessDate } from '@tiffino/shared';
+import {
+  CUSTOMER_TYPE_LABELS,
+  formatBusinessDate,
+  formatINR,
+  orderBreakdown,
+  todayBusinessDate,
+} from '@tiffino/shared';
 import { Customer } from '../../models/Customer';
 import { Order } from '../../models/Order';
 import { Payment } from '../../models/Payment';
 import { ApiError } from '../../utils/ApiError';
-import { toCsv } from '../../utils/csv';
 import { serializeOrder } from '../../utils/serialize';
 import * as dashboardService from '../dashboard/dashboard.service';
 
@@ -108,13 +114,16 @@ export async function revenueReport(from: string, to: string): Promise<RevenueRe
     dinnerRevenue: rev.dinnerRevenue,
     totalRevenue: rev.totalRevenue,
     collected: rev.collected,
+    officeOrders: rev.officeOrders,
+    officeRevenue: rev.officeRevenue,
+    officeCollected: rev.officeCollected,
     byDate: stats.points,
   };
 }
 
 /** All-time customer-wise ledger: every customer with their tiffin counts,
  *  billed amount (active orders only), payments received, and pending balance. */
-export async function customerSummaryCsv(): Promise<{ filename: string; csv: string }> {
+export async function customerSummaryReport(): Promise<TableReportDTO> {
   const [customers, orderAgg, payAgg] = await Promise.all([
     Customer.find().sort({ fullName: 1 }),
     Order.aggregate<{
@@ -149,14 +158,20 @@ export async function customerSummaryCsv(): Promise<{ filename: string; csv: str
   const ordersById = new Map(orderAgg.map((o) => [String(o._id), o]));
   const paidById = new Map(payAgg.map((p) => [String(p._id), p.paid]));
 
+  const totals = { breakfast: 0, lunch: 0, dinner: 0, billed: 0, paid: 0 };
   const rows = customers.map((c) => {
     const o = ordersById.get(c.id) ?? { breakfast: 0, lunch: 0, dinner: 0, billed: 0 };
     const paid = paidById.get(c.id) ?? 0;
+    totals.breakfast += o.breakfast;
+    totals.lunch += o.lunch;
+    totals.dinner += o.dinner;
+    totals.billed += o.billed;
+    totals.paid += paid;
     return [
       c.fullName,
       c.mobile,
-      c.type,
-      c.status,
+      CUSTOMER_TYPE_LABELS[c.type as keyof typeof CUSTOMER_TYPE_LABELS] ?? c.type,
+      cap(c.status),
       o.breakfast,
       o.lunch,
       o.dinner,
@@ -166,27 +181,53 @@ export async function customerSummaryCsv(): Promise<{ filename: string; csv: str
       o.billed - paid,
     ];
   });
+  const totalTiffins = totals.breakfast + totals.lunch + totals.dinner;
 
-  const csv = toCsv(
-    [
-      'Customer',
-      'Mobile',
-      'Type',
-      'Status',
-      'Breakfast Tiffins',
-      'Lunch Tiffins',
-      'Dinner Tiffins',
-      'Total Tiffins',
-      'Total Amount (INR)',
-      'Paid (INR)',
-      'Pending (INR)',
+  return {
+    title: 'Customer Summary',
+    periodLabel: 'All time',
+    filename: `tiffino-customer-summary-${todayBusinessDate()}`,
+    summary: [
+      { label: 'Customers', value: String(customers.length) },
+      { label: 'Total tiffins', value: totalTiffins.toLocaleString('en-IN') },
+      { label: 'Total billed', value: formatINR(totals.billed) },
+      { label: 'Paid', value: formatINR(totals.paid) },
+      { label: 'Pending', value: formatINR(totals.billed - totals.paid) },
+    ],
+    columns: [
+      { label: 'Customer' },
+      { label: 'Mobile' },
+      { label: 'Type' },
+      { label: 'Status' },
+      { label: 'Breakfast', numeric: true },
+      { label: 'Lunch', numeric: true },
+      { label: 'Dinner', numeric: true },
+      { label: 'Total tiffins', numeric: true },
+      { label: 'Amount (₹)', numeric: true },
+      { label: 'Paid (₹)', numeric: true },
+      { label: 'Pending (₹)', numeric: true },
     ],
     rows,
-  );
-  return { filename: `tiffino-customer-summary-${todayBusinessDate()}.csv`, csv };
+    totalRow: [
+      'Total',
+      '',
+      '',
+      '',
+      totals.breakfast,
+      totals.lunch,
+      totals.dinner,
+      totalTiffins,
+      totals.billed,
+      totals.paid,
+      totals.billed - totals.paid,
+    ],
+  };
 }
 
-export async function exportCsv(query: ExportReportQuery): Promise<{ filename: string; csv: string }> {
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Orders in a date range as a table report — clients render it to a PDF. */
+export async function exportReport(query: ExportReportQuery): Promise<TableReportDTO> {
   const filter: Record<string, unknown> = { orderDate: { $gte: query.from, $lte: query.to } };
   if (query.mealType) filter.mealType = query.mealType;
   if (query.customerType) filter.customerTypeSnapshot = query.customerType;
@@ -198,20 +239,58 @@ export async function exportCsv(query: ExportReportQuery): Promise<{ filename: s
   }).select('mobile');
   const mobileById = new Map(customers.map((c) => [c.id, c.mobile]));
 
-  const csv = toCsv(
-    ['Date', 'Meal', 'Customer', 'Mobile', 'Customer Type', 'Qty', 'Unit (INR)', 'Price (INR)', 'Status'],
-    orders.map((o) => [
-      o.orderDate,
-      o.mealType,
+  // Cancelled orders are listed (marked as such) but never counted or billed.
+  const live = orders.filter((o) => o.active);
+  const qty = live.reduce((s, o) => s + (o.quantity ?? 1), 0);
+  const amount = live.reduce((s, o) => s + o.price, 0);
+  const filters = [
+    query.mealType ? cap(query.mealType) : null,
+    query.customerType ? CUSTOMER_TYPE_LABELS[query.customerType] : null,
+    query.status ? cap(query.status) : null,
+  ].filter(Boolean);
+  const period =
+    query.from === query.to
+      ? formatBusinessDate(query.from)
+      : `${formatBusinessDate(query.from)} – ${formatBusinessDate(query.to)}`;
+
+  return {
+    title: 'Orders Report',
+    periodLabel: filters.length > 0 ? `${period} · ${filters.join(' · ')}` : period,
+    filename: `tiffino-orders-${query.from}-to-${query.to}`,
+    summary: [
+      { label: 'Orders', value: String(live.length) },
+      { label: 'Tiffins / plates', value: qty.toLocaleString('en-IN') },
+      { label: 'Amount', value: formatINR(amount) },
+      { label: 'Cancelled', value: String(orders.length - live.length) },
+    ],
+    columns: [
+      { label: 'Date' },
+      { label: 'Meal' },
+      { label: 'Customer' },
+      { label: 'Mobile' },
+      { label: 'Type' },
+      { label: 'Qty', numeric: true },
+      { label: 'Rate' },
+      { label: 'Price (₹)', numeric: true },
+      { label: 'Status' },
+    ],
+    rows: orders.map((o) => [
+      formatBusinessDate(o.orderDate),
+      cap(o.mealType),
       o.customerNameSnapshot,
       mobileById.get(String(o.customerId)) ?? '',
-      o.customerTypeSnapshot,
+      CUSTOMER_TYPE_LABELS[o.customerTypeSnapshot as keyof typeof CUSTOMER_TYPE_LABELS] ??
+        o.customerTypeSnapshot,
       o.quantity ?? 1,
-      o.unitPrice ?? o.price,
+      orderBreakdown({
+        quantity: o.quantity ?? 1,
+        unitPrice: o.unitPrice ?? o.price,
+        specialQuantity: o.specialQuantity ?? 0,
+        specialUnitPrice: o.specialUnitPrice ?? 0,
+      }),
       o.price,
-      o.status,
+      cap(o.status),
     ]),
-  );
-
-  return { filename: `tiffino-orders-${query.from}-to-${query.to}.csv`, csv };
+    totalRow: ['Total (excl. cancelled)', '', '', '', '', qty, '', amount, ''],
+  };
 }

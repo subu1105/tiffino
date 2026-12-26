@@ -4,18 +4,31 @@ import type {
   BulkBookInput,
   BulkBookResultDTO,
   CreateOrderInput,
+  KitchenListDTO,
+  MealType,
   OrderDTO,
   OrdersListQuery,
   Permission,
   UpdateOrderStatusInput,
 } from '@tiffino/shared';
-import { ORDER_STATUS_TRANSITIONS } from '@tiffino/shared';
+import { ORDER_STATUS_TRANSITIONS, compareLocations, locationForMeal } from '@tiffino/shared';
 import type { AuthUser } from '../../middleware/authenticate';
 import { Customer } from '../../models/Customer';
 import { Order } from '../../models/Order';
 import { ApiError } from '../../utils/ApiError';
 import { writeAudit } from '../../utils/audit';
 import { serializeOrder } from '../../utils/serialize';
+
+/** The one place an order's line total is computed. */
+function lineTotal(o: {
+  unitPrice: number;
+  quantity: number;
+  specialQuantity?: number | null;
+  specialUnitPrice?: number | null;
+}): number {
+  const special = o.specialQuantity ?? 0;
+  return o.unitPrice * (o.quantity - special) + (o.specialUnitPrice ?? 0) * special;
+}
 
 function can(actor: AuthUser, permission: Permission): boolean {
   return actor.role === 'owner' || actor.permissions.includes(permission);
@@ -258,7 +271,7 @@ export async function updateOrderStatus(
   return serializeOrder(order);
 }
 
-/** Change how many tiffins this booking is for (1–10). The line total stays
+/** Change how many tiffins this booking is for. The line total stays
  *  unitPrice × quantity, so every revenue figure updates automatically. */
 export async function updateOrderQuantity(
   id: string,
@@ -277,9 +290,14 @@ export async function updateOrderQuantity(
   const before = { quantity: order.quantity ?? 1, price: order.price };
   // Legacy rows predate unitPrice — derive it once from the stored total.
   const unitPrice = order.unitPrice ?? Math.round(order.price / (order.quantity ?? 1));
+  if (quantity < (order.specialQuantity ?? 0)) {
+    throw ApiError.badRequest(
+      `This order has ${order.specialQuantity} special thali(s) — reduce or remove them first`,
+    );
+  }
   order.unitPrice = unitPrice;
   order.quantity = quantity;
-  order.price = unitPrice * quantity;
+  order.price = lineTotal(order);
   order.updatedBy = new Types.ObjectId(actor.id);
   await order.save();
 
@@ -291,6 +309,125 @@ export async function updateOrderQuantity(
     entityId: order.id,
     before,
     after: { quantity: order.quantity, price: order.price },
+  });
+  return serializeOrder(order);
+}
+
+/** Change the per-tiffin price of ONE booking — e.g. a ₹70 customer took the
+ *  ₹120 thali that day. The customer's usual rates are untouched. Allowed on
+ *  delivered orders too, since the special thali is often noticed afterwards. */
+export async function updateOrderPrice(
+  id: string,
+  unitPrice: number,
+  actor: AuthUser,
+): Promise<OrderDTO> {
+  const order = await Order.findById(id);
+  if (!order) throw ApiError.notFound('Order not found');
+  if (!order.active) {
+    throw new ApiError(409, 'ORDER_NOT_ACTIVE', 'This order was cancelled');
+  }
+
+  const quantity = order.quantity ?? 1;
+  const before = { unitPrice: order.unitPrice ?? Math.round(order.price / quantity), price: order.price };
+
+  const customer = await Customer.findById(order.customerId);
+  const usualPrice = !customer
+    ? null
+    : order.mealType === 'breakfast'
+      ? (customer.breakfastPrice ?? 0)
+      : order.mealType === 'lunch'
+        ? customer.lunchPrice
+        : customer.dinnerPrice;
+
+  order.unitPrice = unitPrice;
+  order.quantity = quantity;
+  order.price = lineTotal(order);
+  order.priceOverridden = unitPrice !== usualPrice;
+  order.updatedBy = new Types.ObjectId(actor.id);
+  await order.save();
+
+  writeAudit({
+    actorId: actor.id,
+    actorName: actor.fullName,
+    action: 'order.price_changed',
+    entity: 'order',
+    entityId: order.id,
+    before,
+    after: { unitPrice: order.unitPrice, price: order.price },
+  });
+  return serializeOrder(order);
+}
+
+/** Mark some of this booking's tiffins as special thalis at their own price
+ *  (the rest stay at the usual rate). specialQuantity 0 clears it. Allowed on
+ *  delivered orders, like a price change. */
+export async function updateOrderSpecial(
+  id: string,
+  input: { specialQuantity: number; specialUnitPrice: number },
+  actor: AuthUser,
+): Promise<OrderDTO> {
+  const order = await Order.findById(id);
+  if (!order) throw ApiError.notFound('Order not found');
+  if (!order.active) {
+    throw new ApiError(409, 'ORDER_NOT_ACTIVE', 'This order was cancelled');
+  }
+  const quantity = order.quantity ?? 1;
+  if (input.specialQuantity > quantity) {
+    throw ApiError.badRequest(
+      `Only ${quantity} tiffin(s) in this order — increase the quantity first`,
+    );
+  }
+
+  const before = {
+    specialQuantity: order.specialQuantity ?? 0,
+    specialUnitPrice: order.specialUnitPrice ?? 0,
+    price: order.price,
+  };
+  order.unitPrice = order.unitPrice ?? Math.round(order.price / quantity);
+  order.quantity = quantity;
+  order.specialQuantity = input.specialQuantity;
+  order.specialUnitPrice = input.specialQuantity > 0 ? input.specialUnitPrice : 0;
+  order.price = lineTotal(order);
+  order.updatedBy = new Types.ObjectId(actor.id);
+  await order.save();
+
+  writeAudit({
+    actorId: actor.id,
+    actorName: actor.fullName,
+    action: 'order.special_changed',
+    entity: 'order',
+    entityId: order.id,
+    before,
+    after: {
+      specialQuantity: order.specialQuantity,
+      specialUnitPrice: order.specialUnitPrice,
+      price: order.price,
+    },
+  });
+  return serializeOrder(order);
+}
+
+/** A message for the cook about this one booking (e.g. "aaj 5 roti extra").
+ *  It appears on that day's kitchen list; '' clears it. */
+export async function updateOrderNote(id: string, note: string, actor: AuthUser): Promise<OrderDTO> {
+  const order = await Order.findById(id);
+  if (!order) throw ApiError.notFound('Order not found');
+  if (!order.active) {
+    throw new ApiError(409, 'ORDER_NOT_ACTIVE', 'This order was cancelled');
+  }
+  const before = order.note ?? '';
+  order.note = note;
+  order.updatedBy = new Types.ObjectId(actor.id);
+  await order.save();
+
+  writeAudit({
+    actorId: actor.id,
+    actorName: actor.fullName,
+    action: 'order.note_changed',
+    entity: 'order',
+    entityId: order.id,
+    before: { note: before },
+    after: { note },
   });
   return serializeOrder(order);
 }
@@ -334,9 +471,17 @@ export async function bookingSheet(date: string, q?: string): Promise<BookingShe
   const customerFilter: Record<string, unknown> = { status: 'active' };
   if (q) {
     const safe = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    customerFilter.$or = [{ fullName: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe } }];
+    customerFilter.$or = [
+      { fullName: { $regex: safe, $options: 'i' } },
+      { mobile: { $regex: safe } },
+      { location: { $regex: safe, $options: 'i' } },
+      { breakfastLocation: { $regex: safe, $options: 'i' } },
+      { dinnerLocation: { $regex: safe, $options: 'i' } },
+    ];
   }
 
+  // Names A→Z; the client groups them by the location of the meal it shows
+  // (a customer's lunch and dinner can go to different places).
   const customers = await Customer.find(customerFilter).sort({ fullName: 1 });
   const orders = await Order.find({
     orderDate: date,
@@ -361,6 +506,10 @@ export async function bookingSheet(date: string, q?: string): Promise<BookingShe
       fullName: c.fullName,
       mobile: c.mobile,
       type: c.type as BookingSheetRowDTO['customer']['type'],
+      location: c.location ?? '',
+      breakfastLocation: c.breakfastLocation ?? '',
+      dinnerLocation: c.dinnerLocation ?? '',
+      cookNote: c.cookNote ?? '',
       breakfastPrice: c.breakfastPrice ?? 0,
       lunchPrice: c.lunchPrice,
       dinnerPrice: c.dinnerPrice,
@@ -369,4 +518,44 @@ export async function bookingSheet(date: string, q?: string): Promise<BookingShe
     lunch: byCustomer.get(c.id)?.lunch ?? null,
     dinner: byCustomer.get(c.id)?.dinner ?? null,
   }));
+}
+
+/** The cook's list for one meal: active orders grouped by the customer's
+ *  delivery location, with special-thali counts and standing add-ons. */
+export async function kitchenList(date: string, mealType: MealType): Promise<KitchenListDTO> {
+  const orders = await Order.find({ orderDate: date, mealType, active: true }).sort({
+    customerNameSnapshot: 1,
+  });
+  const customers = await Customer.find({
+    _id: { $in: orders.map((o) => o.customerId) },
+  }).select('location breakfastLocation dinnerLocation cookNote');
+  const customerById = new Map(customers.map((c) => [c.id, c]));
+
+  // Group case-insensitively so "22 godam" and "22 Godam" are one location.
+  const groups = new Map<string, KitchenListDTO['locations'][number]>();
+  for (const o of orders) {
+    const c = customerById.get(String(o.customerId));
+    const location = c ? locationForMeal(c, mealType) : '';
+    const key = location.toLowerCase();
+    const group = groups.get(key) ?? { location, tiffins: 0, items: [] };
+    const quantity = o.quantity ?? 1;
+    group.tiffins += quantity;
+    group.items.push({
+      customerId: String(o.customerId),
+      customerName: o.customerNameSnapshot,
+      quantity,
+      specialQuantity: o.specialQuantity ?? 0,
+      cookNote: c?.cookNote ?? '',
+      orderNote: o.note ?? '',
+    });
+    groups.set(key, group);
+  }
+
+  const locations = [...groups.values()].sort((a, b) => compareLocations(a.location, b.location));
+  return {
+    date,
+    mealType,
+    totalTiffins: locations.reduce((s, l) => s + l.tiffins, 0),
+    locations,
+  };
 }

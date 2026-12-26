@@ -7,8 +7,19 @@ export const MEAL_LABELS: Record<MealType, string> = {
   dinner: 'Dinner',
 };
 
-export const CUSTOMER_TYPES = ['regular', 'occasional'] as const;
+/** 'office' = a bulk account (an office/company taking many plates a day at a
+ *  per-plate rate). Its totals are reported separately from tiffin customers. */
+export const CUSTOMER_TYPES = ['regular', 'occasional', 'office'] as const;
 export type CustomerType = (typeof CUSTOMER_TYPES)[number];
+
+export const CUSTOMER_TYPE_LABELS: Record<CustomerType, string> = {
+  regular: 'Regular',
+  occasional: 'Occasional',
+  office: 'Office',
+};
+
+/** One booking row can carry many plates (an office order). */
+export const MAX_ORDER_QUANTITY = 500;
 
 export const CUSTOMER_STATUSES = ['active', 'inactive'] as const;
 export type CustomerStatus = (typeof CUSTOMER_STATUSES)[number];

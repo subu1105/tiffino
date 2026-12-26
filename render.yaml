@@ -5,7 +5,9 @@ services:
     name: tiffino-api
     runtime: node
     plan: free
-    buildCommand: npm install -g pnpm@9.15.9 && pnpm install --frozen-lockfile --prod=false && pnpm --filter @tiffino/api build
+    # pnpm runs through npx: Render's global node_modules is read-only, so
+    # `npm install -g pnpm` fails with EROFS.
+    buildCommand: npx --yes pnpm@9.15.9 install --frozen-lockfile --prod=false && npx --yes pnpm@9.15.9 --filter @tiffino/api build
     startCommand: node apps/api/dist/server.js
     healthCheckPath: /api/health
     envVars:

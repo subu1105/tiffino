@@ -9,6 +9,8 @@ import type {
   Role,
   UserStatus,
 } from './constants';
+import type { BudgetStatus, ExpenseCategory, ExpenseUnit } from './expensecat';
+import type { AlarmRepeat } from './schemas/alarm';
 
 /* ---------- API envelope ---------- */
 
@@ -97,6 +99,14 @@ export interface PriceHistoryDTO {
   createdAt: string;
 }
 
+export interface OrderItemDTO {
+  /** thali = some of the order's tiffins at this rate · extra = on top. */
+  kind: 'thali' | 'extra';
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}
+
 export interface OrderDTO {
   id: string;
   customerId: string;
@@ -105,7 +115,7 @@ export interface OrderDTO {
   orderDate: string;
   mealType: MealType;
   customerTypeSnapshot: CustomerType;
-  /** TOTAL for the line: unitPrice × quantity (aggregations stay simple). */
+  /** TOTAL for the booking — see orderLineTotal (aggregations stay simple). */
   price: number;
   unitPrice: number;
   quantity: number;
@@ -113,6 +123,9 @@ export interface OrderDTO {
    *  instead of `unitPrice`. 0 = none. */
   specialQuantity: number;
   specialUnitPrice: number;
+  /** Custom lines typed in by hand: other-rate thalis (inside `quantity`) and
+   *  extras on top (roti…). `price` already includes them. */
+  items: OrderItemDTO[];
   /** Message for the cook about this booking only; '' = none. */
   note: string;
   priceOverridden: boolean;
@@ -219,6 +232,11 @@ export interface ExpenseDTO {
   expenseDate: string;
   item: string;
   amount: number;
+  /** Chosen at entry, or guessed from the item name for older entries. */
+  category: ExpenseCategory;
+  /** How much was bought (e.g. 20 with unit 'kg'); null when not recorded. */
+  quantity: number | null;
+  unit: ExpenseUnit | null;
   notes: string;
   recordedByName: string;
   createdAt: string;
@@ -276,6 +294,133 @@ export interface ProfitLossDTO {
   byDate: ProfitLossPointDTO[];
 }
 
+/* ---------- Where the money went ---------- */
+
+/** A slice of total cost: an expense category, the cook's wage or fixed costs. */
+export type SpendBucketKey = ExpenseCategory | 'cook' | 'fixed';
+
+export interface SpendBucketDTO {
+  key: SpendBucketKey;
+  label: string;
+  amount: number;
+  /** Number of expense-book entries (0 for cook / fixed). */
+  count: number;
+  /** Same bucket in the comparison period. */
+  previousAmount: number;
+  /** Share of total cost; null when nothing was spent. */
+  sharePercent: number | null;
+  /** Share of revenue; null when there is no revenue. */
+  revenuePercent: number | null;
+  /** Signed change vs the comparison period; null when it had no spend. */
+  changePercent: number | null;
+}
+
+/** Expense-book entries with the same item name, added up. */
+export interface TopExpenseItemDTO {
+  item: string;
+  category: ExpenseCategory;
+  amount: number;
+  count: number;
+  /** Total quantity bought in `unit`; null when no entry carried a quantity. */
+  quantity: number | null;
+  unit: ExpenseUnit | null;
+  /** Average ₹ per unit in this period / the comparison period. */
+  rate: number | null;
+  previousRate: number | null;
+  rateChangePercent: number | null;
+}
+
+export interface ExpenseInsightsDTO {
+  from: string;
+  to: string;
+  /** The period every "vs before" figure is compared with. */
+  previousFrom: string;
+  previousTo: string;
+  revenue: number;
+  /** Expense book + cook wage + fixed-cost share. */
+  totalCost: number;
+  previousTotalCost: number;
+  changePercent: number | null;
+  /** Thalis / plates sold (active orders). */
+  plates: number;
+  previousPlates: number;
+  /** Total cost ÷ plates, one decimal; null when nothing was sold. */
+  costPerPlate: number | null;
+  previousCostPerPlate: number | null;
+  revenuePerPlate: number | null;
+  /** Sabzi + kirana + dairy. */
+  foodCost: number;
+  foodCostPercent: number | null;
+  foodCostPerPlate: number | null;
+  /** Largest first; buckets with no spend in either period are left out. */
+  buckets: SpendBucketDTO[];
+  /** The ten biggest items of the expense book. */
+  topItems: TopExpenseItemDTO[];
+}
+
+/** One item of the "All items" list: the top-item figures plus its share. */
+export interface ExpenseItemSummaryDTO extends TopExpenseItemDTO {
+  /** Share of the expense-book total in the range; null when nothing was spent. */
+  sharePercent: number | null;
+  previousAmount: number;
+  changePercent: number | null;
+}
+
+export interface ExpenseItemsDTO {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  /** Expense-book total of the range (cook wage and fixed costs are not items). */
+  total: number;
+  /** Every item bought in the range, costliest first. */
+  items: ExpenseItemSummaryDTO[];
+}
+
+/** One item's full account for a range. */
+export interface ExpenseItemDetailDTO extends ExpenseItemSummaryDTO {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  /** Every purchase of the item in the range, newest first. */
+  purchases: ExpenseDTO[];
+}
+
+/** An entry of the item list used to fill the add-expense form. */
+export interface ExpenseCatalogItemDTO {
+  /** Null for an item that only exists in past expenses (never saved). */
+  id: string | null;
+  name: string;
+  category: ExpenseCategory;
+  unit: ExpenseUnit | null;
+  /** True when the owner added it to the list by hand. */
+  saved: boolean;
+  /** Times it was bought in the last six months. */
+  timesBought: number;
+}
+
+export interface ExpenseBudgetDTO {
+  category: ExpenseCategory;
+  /** Monthly budget in rupees; null when none is set. */
+  budget: number | null;
+  spent: number;
+  /** spent ÷ budget; null without a budget. */
+  percent: number | null;
+  status: BudgetStatus;
+  /** Month-end spend at the current pace; null for a past/future month. */
+  projected: number | null;
+}
+
+export interface ExpenseBudgetsDTO {
+  /** 'YYYY-MM'. */
+  month: string;
+  budgets: ExpenseBudgetDTO[];
+  totalBudget: number;
+  /** Spend in the categories that have a budget. */
+  totalSpent: number;
+}
+
 /* ---------- Cook ledger ---------- */
 
 export interface CookEntryDTO {
@@ -316,6 +461,42 @@ export interface CookAttendanceSummaryDTO {
   wageTotal: number;
   /** Most recent worked-day rate ever (prefill for the next marking). */
   lastRate: number | null;
+}
+
+/** What the cook has earned against what has been paid — the amount still due. */
+export interface CookAccountDTO {
+  /** Null = from the very first entry / up to the latest. */
+  from: string | null;
+  to: string | null;
+  workedDays: number;
+  halfDays: number;
+  leaveDays: number;
+  /** Wages of the worked and half days in the range. */
+  earned: number;
+  paid: number;
+  returned: number;
+  /** Due carried in from before `from` (negative = paid in advance); 0 without `from`. */
+  opening: number;
+  /** opening + earned − paid + returned. Positive = still to pay the cook;
+   *  negative = the cook holds an advance. */
+  balance: number;
+}
+
+/* ---------- Alarms ---------- */
+
+export interface AlarmDTO {
+  id: string;
+  title: string;
+  notes: string;
+  /** 'HH:mm', 24-hour. */
+  time: string;
+  repeat: AlarmRepeat;
+  /** 'YYYY-MM-DD' for a one-time alarm, otherwise null. */
+  date: string | null;
+  /** 0 = Sunday … 6 = Saturday, for a weekly alarm; otherwise empty. */
+  weekdays: number[];
+  enabled: boolean;
+  createdAt: string;
 }
 
 /* ---------- Dashboard ---------- */

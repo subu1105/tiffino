@@ -116,8 +116,32 @@ export default function MoreScreen() {
           {can('expenses.view') ? (
             <MenuRow
               first={false}
+              label="Where the money went"
+              caption="Category-wise spend, budgets, cost per thali"
+              onPress={() => router.push('/expense-insights')}
+            />
+          ) : null}
+          {can('expenses.view') ? (
+            <MenuRow
+              first={false}
+              label="Item-wise spend"
+              caption="What each item costs — rate, share, every purchase"
+              onPress={() => router.push('/expense-items')}
+            />
+          ) : null}
+          {can('expenses.view') ? (
+            <MenuRow
+              first={false}
+              label="My items"
+              caption="Add the items you buy — one tap while adding an expense"
+              onPress={() => router.push('/item-list')}
+            />
+          ) : null}
+          {can('expenses.view') ? (
+            <MenuRow
+              first={false}
               label="Cook invoice"
-              caption="Money given & returns — net total"
+              caption="Earned, paid & what is still due"
               onPress={() => router.push('/cook')}
             />
           ) : null}
@@ -137,8 +161,17 @@ export default function MoreScreen() {
               onPress={() => router.push('/reports/daily')}
             />
           ) : null}
+          {user?.role === 'owner' ? (
+            <MenuRow
+              first={false}
+              label="Alarms"
+              caption="Reminders that ring on every phone you are logged in on"
+              onPress={() => router.push('/alarms')}
+            />
+          ) : null}
           <MenuRow
             first={
+              user?.role !== 'owner' &&
               !can('payments.record') &&
               !can('payments.view') &&
               !can('reports.view') &&

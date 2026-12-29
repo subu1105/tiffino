@@ -1,4 +1,10 @@
-import { formatINR, orderBreakdown, type OrderDTO } from '@tiffino/shared';
+import {
+  formatINR,
+  orderBreakdown,
+  orderLineTotal,
+  orderOtherRateThalis,
+  type OrderDTO,
+} from '@tiffino/shared';
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, Text, TextInput, View } from 'react-native';
 
@@ -23,14 +29,18 @@ export function SpecialThaliModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id]);
 
-  const total = order?.quantity ?? 1;
+  // Thalis already given another rate as custom lines leave less room.
+  const total =
+    (order?.quantity ?? 1) -
+    (order ? orderOtherRateThalis({ ...order, specialQuantity: 0 }) : 0);
   const c = Number(count);
   const p = Number(price);
   const valid =
     order !== null &&
     count !== '' && Number.isInteger(c) && c >= 1 && c <= total &&
     price !== '' && Number.isInteger(p) && p >= 0 && p <= 10000;
-  const newTotal = valid && order ? order.unitPrice * (total - c) + p * c : null;
+  const newTotal =
+    valid && order ? orderLineTotal({ ...order, specialQuantity: c, specialUnitPrice: p }) : null;
 
   return (
     <Modal visible={order !== null} transparent animationType="fade" onRequestClose={onDismiss}>

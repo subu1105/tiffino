@@ -32,6 +32,37 @@ export const updateOrderSpecialSchema = z
   })
   .strict();
 export type UpdateOrderSpecialInput = z.infer<typeof updateOrderSpecialSchema>;
+/** Custom lines on one booking, typed in by hand:
+ *  - `thali`: some of the booking's tiffins at another rate (of 10 thalis, one
+ *    is ₹140 and one is ₹80) — counted INSIDE the order's quantity.
+ *  - `extra`: something on top of the tiffins (1 extra roti at ₹10). */
+export const ORDER_ITEM_KINDS = ['thali', 'extra'] as const;
+export type OrderItemKind = (typeof ORDER_ITEM_KINDS)[number];
+export const MAX_ORDER_ITEMS = 20;
+export const MAX_ORDER_ITEM_QUANTITY = 500;
+
+export const orderItemSchema = z
+  .object({
+    kind: z.enum(ORDER_ITEM_KINDS),
+    /** Free text ("Roti", "Paneer thali"); may be empty for a thali line. */
+    name: z.string().trim().max(40).default(''),
+    quantity: z.number().int().min(1).max(MAX_ORDER_ITEM_QUANTITY),
+    /** Rupees for ONE of them. */
+    unitPrice: priceOverrideSchema,
+  })
+  .strict()
+  .refine((v) => v.kind !== 'extra' || v.name.length > 0, {
+    message: 'Name the extra item',
+    path: ['name'],
+  });
+export type OrderItemInput = z.infer<typeof orderItemSchema>;
+
+/** Replace ALL custom lines of a booking; [] clears them. */
+export const updateOrderItemsSchema = z
+  .object({ items: z.array(orderItemSchema).max(MAX_ORDER_ITEMS) })
+  .strict();
+export type UpdateOrderItemsInput = z.infer<typeof updateOrderItemsSchema>;
+
 /** A message for the cook about THIS booking only (e.g. "aaj 5 roti extra").
  *  '' clears it. The customer's standing add-on is separate. */
 export const updateOrderNoteSchema = z.object({ note: z.string().trim().max(200) }).strict();

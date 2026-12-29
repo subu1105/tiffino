@@ -109,21 +109,56 @@ export function formatINR(amount: number): string {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
 
-/** How an order's total is made up, for display: "2 × ₹70", or with special
- *  thalis "1 × ₹70 + 1 × ₹120". */
-export function orderBreakdown(order: {
+interface OrderPricing {
   quantity?: number;
   unitPrice: number;
   specialQuantity?: number;
   specialUnitPrice?: number;
-}): string {
+  items?: readonly { kind: 'thali' | 'extra'; name: string; quantity: number; unitPrice: number }[];
+}
+
+/** Of an order's tiffins, how many are billed at another rate (special thalis
+ *  plus the custom thali lines). Never more than the order's quantity. */
+export function orderOtherRateThalis(order: OrderPricing): number {
+  const lines = (order.items ?? []).filter((i) => i.kind === 'thali');
+  return (order.specialQuantity ?? 0) + lines.reduce((s, i) => s + i.quantity, 0);
+}
+
+/** THE order total: usual-rate tiffins + special thalis + custom lines. */
+export function orderLineTotal(order: OrderPricing): number {
+  const quantity = order.quantity ?? 1;
+  const special = order.specialQuantity ?? 0;
+  const regular = Math.max(0, quantity - orderOtherRateThalis(order));
+  return (
+    order.unitPrice * regular +
+    (order.specialUnitPrice ?? 0) * special +
+    (order.items ?? []).reduce((s, i) => s + i.quantity * i.unitPrice, 0)
+  );
+}
+
+/** How an order's total is made up, for display: "2 × ₹70", with other-rate
+ *  thalis "8 × ₹110 + 1 × ₹140 + 1 × ₹80", with extras "… + 2 Roti × ₹10". */
+export function orderBreakdown(order: OrderPricing): string {
   const quantity = order.quantity ?? 1;
   const special = Math.min(order.specialQuantity ?? 0, quantity);
-  const regular = quantity - special;
+  const regular = Math.max(0, quantity - orderOtherRateThalis(order));
   const parts: string[] = [];
   if (regular > 0) parts.push(`${regular} × ${formatINR(order.unitPrice)}`);
   if (special > 0) parts.push(`${special} × ${formatINR(order.specialUnitPrice ?? 0)}`);
+  for (const i of order.items ?? []) {
+    parts.push(`${i.quantity}${i.name ? ` ${i.name}` : ''} × ${formatINR(i.unitPrice)}`);
+  }
   return parts.join(' + ');
+}
+
+/** What the cook needs to know about a custom line: "2 Roti", "1 ₹140 thali". */
+export function orderItemLabel(item: {
+  kind: 'thali' | 'extra';
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}): string {
+  return `${item.quantity} ${item.name || `${formatINR(item.unitPrice)} thali`}`;
 }
 
 /** Days in a 'YYYY-MM' business month. */
@@ -144,4 +179,20 @@ export function addMonths(month: string, n: number): string {
   const [y, m] = month.split('-').map(Number);
   const d = new Date(Date.UTC(y as number, (m as number) - 1 + n, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** The period to compare a range against: for a month-to-date range (1st → some
+ *  day of the same month) the same days of the previous month, or the whole
+ *  previous month when the range is a whole month; otherwise the equally long
+ *  stretch that ends the day before `from`. */
+export function previousRange(range: DateRange): DateRange {
+  const month = range.from.slice(0, 7);
+  if (range.from.endsWith('-01') && range.to.slice(0, 7) === month) {
+    const prev = addMonths(month, -1);
+    const lastDay = Number(range.to.slice(8));
+    const day = lastDay === daysInMonth(month) ? daysInMonth(prev) : Math.min(lastDay, daysInMonth(prev));
+    return { from: `${prev}-01`, to: `${prev}-${String(day).padStart(2, '0')}` };
+  }
+  const days = enumerateDates(range.from, range.to).length;
+  return { from: addDays(range.from, -days), to: addDays(range.from, -1) };
 }

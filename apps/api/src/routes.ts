@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { alarmRouter } from './modules/alarms/alarm.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { customerRouter } from './modules/customers/customer.routes';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes';
@@ -22,3 +23,4 @@ apiRouter.use('/reports', reportRouter);
 apiRouter.use('/statements', statementRouter);
 apiRouter.use('/expenses', expenseRouter);
 apiRouter.use('/cook-ledger', cookRouter);
+apiRouter.use('/alarms', alarmRouter);

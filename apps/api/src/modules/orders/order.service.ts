@@ -11,23 +11,37 @@ import type {
   Permission,
   UpdateOrderStatusInput,
 } from '@tiffino/shared';
-import { ORDER_STATUS_TRANSITIONS, compareLocations, locationForMeal } from '@tiffino/shared';
+import {
+  ORDER_STATUS_TRANSITIONS,
+  compareLocations,
+  locationForMeal,
+  orderItemLabel,
+  orderLineTotal,
+  type UpdateOrderItemsInput,
+} from '@tiffino/shared';
 import type { AuthUser } from '../../middleware/authenticate';
 import { Customer } from '../../models/Customer';
-import { Order } from '../../models/Order';
+import { Order, type OrderDoc } from '../../models/Order';
 import { ApiError } from '../../utils/ApiError';
 import { writeAudit } from '../../utils/audit';
-import { serializeOrder } from '../../utils/serialize';
+import { orderItems, serializeOrder } from '../../utils/serialize';
 
-/** The one place an order's line total is computed. */
-function lineTotal(o: {
-  unitPrice: number;
-  quantity: number;
-  specialQuantity?: number | null;
-  specialUnitPrice?: number | null;
-}): number {
-  const special = o.specialQuantity ?? 0;
-  return o.unitPrice * (o.quantity - special) + (o.specialUnitPrice ?? 0) * special;
+/** The one place an order's total is computed (shared with the apps). */
+function lineTotal(o: OrderDoc): number {
+  return orderLineTotal({
+    unitPrice: o.unitPrice,
+    quantity: o.quantity ?? 1,
+    specialQuantity: o.specialQuantity ?? 0,
+    specialUnitPrice: o.specialUnitPrice ?? 0,
+    items: orderItems(o),
+  });
+}
+
+/** Tiffins of the order billed at another rate through custom thali lines. */
+function thaliLineCount(o: OrderDoc): number {
+  return orderItems(o)
+    .filter((i) => i.kind === 'thali')
+    .reduce((sum, i) => sum + i.quantity, 0);
 }
 
 function can(actor: AuthUser, permission: Permission): boolean {
@@ -290,9 +304,10 @@ export async function updateOrderQuantity(
   const before = { quantity: order.quantity ?? 1, price: order.price };
   // Legacy rows predate unitPrice — derive it once from the stored total.
   const unitPrice = order.unitPrice ?? Math.round(order.price / (order.quantity ?? 1));
-  if (quantity < (order.specialQuantity ?? 0)) {
+  const otherRate = (order.specialQuantity ?? 0) + thaliLineCount(order);
+  if (quantity < otherRate) {
     throw ApiError.badRequest(
-      `This order has ${order.specialQuantity} special thali(s) — reduce or remove them first`,
+      `This order has ${otherRate} thali(s) at another rate — reduce or remove them first`,
     );
   }
   order.unitPrice = unitPrice;
@@ -372,7 +387,7 @@ export async function updateOrderSpecial(
     throw new ApiError(409, 'ORDER_NOT_ACTIVE', 'This order was cancelled');
   }
   const quantity = order.quantity ?? 1;
-  if (input.specialQuantity > quantity) {
+  if (input.specialQuantity + thaliLineCount(order) > quantity) {
     throw ApiError.badRequest(
       `Only ${quantity} tiffin(s) in this order — increase the quantity first`,
     );
@@ -403,6 +418,47 @@ export async function updateOrderSpecial(
       specialUnitPrice: order.specialUnitPrice,
       price: order.price,
     },
+  });
+  return serializeOrder(order);
+}
+
+/** Replace the booking's custom lines: other-rate thalis (inside the quantity)
+ *  and extras on top (roti…). [] clears them. Allowed on delivered orders,
+ *  like a price change — extras are often noticed afterwards. */
+export async function updateOrderItems(
+  id: string,
+  input: UpdateOrderItemsInput,
+  actor: AuthUser,
+): Promise<OrderDTO> {
+  const order = await Order.findById(id);
+  if (!order) throw ApiError.notFound('Order not found');
+  if (!order.active) {
+    throw new ApiError(409, 'ORDER_NOT_ACTIVE', 'This order was cancelled');
+  }
+  const quantity = order.quantity ?? 1;
+  const thalis = input.items.filter((i) => i.kind === 'thali').reduce((s, i) => s + i.quantity, 0);
+  if (thalis + (order.specialQuantity ?? 0) > quantity) {
+    throw ApiError.badRequest(
+      `Only ${quantity} tiffin(s) in this order — increase the quantity first`,
+    );
+  }
+
+  const before = { items: orderItems(order), price: order.price };
+  order.unitPrice = order.unitPrice ?? Math.round(order.price / quantity);
+  order.quantity = quantity;
+  order.set('items', input.items);
+  order.price = lineTotal(order);
+  order.updatedBy = new Types.ObjectId(actor.id);
+  await order.save();
+
+  writeAudit({
+    actorId: actor.id,
+    actorName: actor.fullName,
+    action: 'order.items_changed',
+    entity: 'order',
+    entityId: order.id,
+    before,
+    after: { items: orderItems(order), price: order.price },
   });
   return serializeOrder(order);
 }
@@ -545,6 +601,7 @@ export async function kitchenList(date: string, mealType: MealType): Promise<Kit
       customerName: o.customerNameSnapshot,
       quantity,
       specialQuantity: o.specialQuantity ?? 0,
+      itemLabels: orderItems(o).map(orderItemLabel),
       cookNote: c?.cookNote ?? '',
       orderNote: o.note ?? '',
     });

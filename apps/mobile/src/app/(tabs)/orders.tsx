@@ -13,6 +13,7 @@ import {
   type BookingSheetRowDTO,
   type MealType,
   type OrderDTO,
+  type OrderItemDTO,
 } from '@tiffino/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
@@ -29,6 +30,7 @@ import { LoadingList } from '@/components/loading-list';
 import { PrimaryButton } from '@/components/primary-button';
 import { PromptModal } from '@/components/prompt-modal';
 import { Screen } from '@/components/screen';
+import { OrderItemsModal } from '@/components/order-items-modal';
 import { SpecialThaliModal } from '@/components/special-thali-modal';
 import { StatusBadge } from '@/components/status-badge';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
@@ -41,6 +43,7 @@ import {
   updateOrderNote,
   updateOrderPrice,
   updateOrderQuantity,
+  updateOrderItems,
   updateOrderSpecial,
 } from '@/lib/queries';
 import { useAuth, useCan } from '@/providers/auth';
@@ -206,6 +209,7 @@ export default function OrdersScreen() {
         quantity: quantity ?? 1,
         specialQuantity: 0,
         specialUnitPrice: 0,
+        items: [],
         note: '',
         priceOverridden: priceOverride !== undefined,
         status: 'booked',
@@ -356,6 +360,22 @@ export default function OrdersScreen() {
     onSettled: invalidateAfterMutation,
   });
 
+  // Custom lines: thalis at another rate and extras on top (roti…).
+  const [itemsTarget, setItemsTarget] = useState<OrderDTO | null>(null);
+  const itemsMutation = useMutation({
+    mutationFn: (vars: { orderId: string; items: OrderItemDTO[] }) =>
+      updateOrderItems(vars.orderId, vars.items),
+    onSuccess: (order) => {
+      setItemsTarget(null);
+      toast.show(
+        `${order.customerName}: ${orderBreakdown(order)} = ${formatINR(order.price)}.`,
+        'success',
+      );
+    },
+    onError: (err) => toast.show(errorMessage(err), 'error'),
+    onSettled: invalidateAfterMutation,
+  });
+
   const submitPlates = (text: string) => {
     const target = platesTarget;
     const n = Number(text);
@@ -393,6 +413,13 @@ export default function OrdersScreen() {
       });
     }
     if (can('orders.overridePrice')) {
+      items.push({
+        label:
+          (order.items ?? []).length > 0
+            ? `Items & other-rate thalis (${(order.items ?? []).length} added)`
+            : 'Add item / thali at another rate',
+        run: () => setItemsTarget(order),
+      });
       items.push({ label: 'Change price', run: () => setPriceTarget({ row, order }) });
       items.push({
         label:
@@ -434,7 +461,7 @@ export default function OrdersScreen() {
     void (async () => {
       const idx = await sheet.actions(
         row.customer.fullName,
-        `${MEAL_LABELS[meal]} · ${(order.quantity ?? 1) > 1 ? `${orderBreakdown(order)} = ` : ''}${formatINR(order.price)} · ${order.status}`,
+        `${MEAL_LABELS[meal]} · ${(order.quantity ?? 1) > 1 || (order.items ?? []).length > 0 ? `${orderBreakdown(order)} = ` : ''}${formatINR(order.price)} · ${order.status}`,
         items.map(({ label, tone }) => ({ label, tone })),
       );
       if (idx !== null) items[idx]?.run();
@@ -509,6 +536,11 @@ export default function OrdersScreen() {
               {order.specialQuantity > 0 ? (
                 <Text className="ml-2 text-xs font-bold text-flame-600">
                   ★ {order.specialQuantity} special
+                </Text>
+              ) : null}
+              {(order.items ?? []).length > 0 ? (
+                <Text className="ml-2 text-xs font-bold text-flame-600">
+                  + {(order.items ?? []).length} {(order.items ?? []).length === 1 ? 'item' : 'items'}
                 </Text>
               ) : null}
               {order.note ? (
@@ -797,6 +829,15 @@ export default function OrdersScreen() {
         date={date}
         meal={meal}
         onClose={() => setKitchenOpen(false)}
+      />
+
+      <OrderItemsModal
+        order={itemsTarget}
+        saving={itemsMutation.isPending}
+        onSave={(items) => {
+          if (itemsTarget) itemsMutation.mutate({ orderId: itemsTarget.id, items });
+        }}
+        onDismiss={() => setItemsTarget(null)}
       />
 
       <SpecialThaliModal

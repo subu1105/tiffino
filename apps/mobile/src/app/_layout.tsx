@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AlarmSync } from '@/components/alarm-sync';
 import { ConfirmSheetProvider } from '@/components/confirm-sheet';
 import { ServerWakingBanner } from '@/components/server-waking-banner';
 import { AuthProvider, useAuth } from '@/providers/auth';
@@ -75,6 +76,11 @@ function RootNavigator() {
         <Stack.Screen name="reports/daily" />
         <Stack.Screen name="statements/index" />
         <Stack.Screen name="profit-loss/index" />
+        <Stack.Screen name="expense-insights/index" />
+        <Stack.Screen name="expense-items/index" />
+        <Stack.Screen name="expense-items/detail" />
+        <Stack.Screen name="item-list/index" />
+        <Stack.Screen name="alarms/index" />
         <Stack.Screen name="cook/index" />
         <Stack.Screen name="cook-attendance/index" />
         <Stack.Screen name="settings/change-password" />
@@ -92,6 +98,7 @@ export default function RootLayout() {
             <ConfirmSheetProvider>
               <StatusBar style="dark" />
               <RootNavigator />
+              <AlarmSync />
               <ServerWakingBanner />
             </ConfirmSheetProvider>
           </ToastProvider>

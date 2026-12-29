@@ -20,7 +20,7 @@ import { Customer } from '../../models/Customer';
 import { Order } from '../../models/Order';
 import { Payment } from '../../models/Payment';
 import { ApiError } from '../../utils/ApiError';
-import { serializeOrder } from '../../utils/serialize';
+import { orderItems, serializeOrder } from '../../utils/serialize';
 import * as dashboardService from '../dashboard/dashboard.service';
 
 /** One day's orders with customer-wise rows. Cancelled orders are listed only
@@ -287,6 +287,7 @@ export async function exportReport(query: ExportReportQuery): Promise<TableRepor
         unitPrice: o.unitPrice ?? o.price,
         specialQuantity: o.specialQuantity ?? 0,
         specialUnitPrice: o.specialUnitPrice ?? 0,
+        items: orderItems(o),
       }),
       o.price,
       cap(o.status),

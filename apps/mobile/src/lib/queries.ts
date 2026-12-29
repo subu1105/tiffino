@@ -6,9 +6,18 @@
  *   ['customers']                 — list / detail / prices
  *   ['payments']                  — payment lists & balances
  *   ['reports']                   — daily report, customer orders
+ *   ['expenses']                  — book, insights, items, catalog, budgets, fixed costs
+ *   ['cook-account']              — what the cook earned vs what was paid
+ *   ['alarms']                    — owner alarms (also re-schedules the phone)
  */
 import type {
+  AlarmDTO,
   BookingSheetRowDTO,
+  CookAccountDTO,
+  ExpenseCatalogItemDTO,
+  ExpenseItemDetailDTO,
+  ExpenseItemsDTO,
+  SaveAlarmInput,
   CookAttendanceDTO,
   CookAttendanceSummaryDTO,
   CookEntryDTO,
@@ -21,9 +30,14 @@ import type {
   DashboardSummaryDTO,
   MealType,
   ExpenseBookDayDTO,
+  ExpenseBudgetsDTO,
+  ExpenseCategory,
   ExpenseDTO,
+  ExpenseInsightsDTO,
+  ExpenseUnit,
   FixedCostDTO,
   OrderDTO,
+  OrderItemDTO,
   OrderStatisticsDTO,
   PaymentDTO,
   PriceHistoryDTO,
@@ -84,6 +98,11 @@ export function updateOrderSpecial(
   specialUnitPrice: number,
 ): Promise<OrderDTO> {
   return apiPatch<OrderDTO>(`/orders/${orderId}/special`, { specialQuantity, specialUnitPrice });
+}
+
+/** Replace a booking's custom lines (other-rate thalis, extras); [] clears them. */
+export function updateOrderItems(orderId: string, items: OrderItemDTO[]): Promise<OrderDTO> {
+  return apiPut<OrderDTO>(`/orders/${orderId}/items`, { items });
 }
 
 export function updateOrderQuantity(orderId: string, quantity: number): Promise<OrderDTO> {
@@ -259,8 +278,31 @@ export function addExpense(input: {
   item: string;
   amount: number;
   notes?: string;
+  category: ExpenseCategory;
+  /** Optional "how much was bought" — always given together. */
+  quantity?: number;
+  unit?: ExpenseUnit;
 }): Promise<ExpenseDTO> {
   return apiPost<ExpenseDTO>('/expenses', { notes: '', ...input });
+}
+
+export function updateExpenseCategory(id: string, category: ExpenseCategory): Promise<ExpenseDTO> {
+  return apiPatch<ExpenseDTO>(`/expenses/${id}/category`, { category });
+}
+
+/** Category-wise spend, top items, rate changes and cost per plate. */
+export async function fetchExpenseInsights(from: string, to: string): Promise<ExpenseInsightsDTO> {
+  return (await apiGet<ExpenseInsightsDTO>('/expenses/insights', { from, to })).data;
+}
+
+/** This month's spend against each category's budget. */
+export async function fetchExpenseBudgets(): Promise<ExpenseBudgetsDTO> {
+  return (await apiGet<ExpenseBudgetsDTO>('/expenses/budgets')).data;
+}
+
+/** amount 0 removes the budget. */
+export function setExpenseBudget(category: ExpenseCategory, amount: number): Promise<ExpenseBudgetsDTO> {
+  return apiPut<ExpenseBudgetsDTO>(`/expenses/budgets/${category}`, { amount });
 }
 
 export function deleteExpense(id: string): Promise<{ message: string }> {
@@ -286,6 +328,37 @@ export async function fetchProfitLoss(params: {
   to?: string;
 }): Promise<ProfitLossDTO> {
   return (await apiGet<ProfitLossDTO>('/expenses/profit-loss', params)).data;
+}
+
+/** Every item bought in the range, costliest first. */
+export async function fetchExpenseItems(from: string, to: string): Promise<ExpenseItemsDTO> {
+  return (await apiGet<ExpenseItemsDTO>('/expenses/items', { from, to })).data;
+}
+
+/** One item's account: spend, rate, share and every purchase. */
+export async function fetchExpenseItemDetail(
+  item: string,
+  from: string,
+  to: string,
+): Promise<ExpenseItemDetailDTO> {
+  return (await apiGet<ExpenseItemDetailDTO>('/expenses/items/detail', { item, from, to })).data;
+}
+
+/** The item list: saved items plus everything bought in the last six months. */
+export async function fetchExpenseCatalog(): Promise<ExpenseCatalogItemDTO[]> {
+  return (await apiGet<ExpenseCatalogItemDTO[]>('/expenses/catalog')).data;
+}
+
+export function saveExpenseItem(input: {
+  name: string;
+  category: ExpenseCategory;
+  unit: ExpenseUnit | null;
+}): Promise<ExpenseCatalogItemDTO> {
+  return apiPost<ExpenseCatalogItemDTO>('/expenses/catalog', input);
+}
+
+export function deleteExpenseItem(id: string): Promise<{ message: string }> {
+  return apiDelete<{ message: string }>(`/expenses/catalog/${id}`);
 }
 
 /* ---------------- monthly fixed costs (rent, cylinder…) ---------------- */
@@ -353,4 +426,33 @@ export async function fetchCookAttendance(
 
 export function deleteCookAttendance(id: string): Promise<{ message: string }> {
   return apiDelete<{ message: string }>(`/cook-ledger/attendance/${id}`);
+}
+
+/** Wages earned by attendance against money paid — what is still due. */
+export async function fetchCookAccount(from?: string, to?: string): Promise<CookAccountDTO> {
+  const params: Record<string, string> = {};
+  if (from) params.from = from;
+  if (to) params.to = to;
+  return (await apiGet<CookAccountDTO>('/cook-ledger/account', params)).data;
+}
+
+/* ---------------- alarms (owner only) ---------------- */
+
+export type AlarmInput = Omit<SaveAlarmInput, 'notes' | 'date' | 'weekdays' | 'enabled'> &
+  Partial<Pick<SaveAlarmInput, 'notes' | 'date' | 'weekdays' | 'enabled'>>;
+
+export async function fetchAlarms(): Promise<AlarmDTO[]> {
+  return (await apiGet<AlarmDTO[]>('/alarms')).data;
+}
+
+export function createAlarm(input: AlarmInput): Promise<AlarmDTO> {
+  return apiPost<AlarmDTO>('/alarms', input);
+}
+
+export function updateAlarm(id: string, input: AlarmInput): Promise<AlarmDTO> {
+  return apiPut<AlarmDTO>(`/alarms/${id}`, input);
+}
+
+export function deleteAlarm(id: string): Promise<{ message: string }> {
+  return apiDelete<{ message: string }>(`/alarms/${id}`);
 }

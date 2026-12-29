@@ -25,6 +25,8 @@ async function main(): Promise<void> {
     'cookentries',
     'customerpricehistories',
     'customers',
+    'expensebudgets',
+    'expenseitems',
     'expenses',
     'orders',
     'payments',

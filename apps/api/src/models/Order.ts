@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from 'mongoose';
-import { CUSTOMER_TYPES, MEAL_TYPES, ORDER_STATUSES } from '@tiffino/shared';
+import { CUSTOMER_TYPES, MEAL_TYPES, ORDER_ITEM_KINDS, ORDER_STATUSES } from '@tiffino/shared';
 
 const orderSchema = new Schema(
   {
@@ -9,7 +9,7 @@ const orderSchema = new Schema(
     /** Immutable snapshots taken at booking time — later customer edits never touch them. */
     customerTypeSnapshot: { type: String, enum: CUSTOMER_TYPES, required: true },
     customerNameSnapshot: { type: String, required: true },
-    /** price = unitPrice × quantity (the line TOTAL, so $sum stays correct). */
+    /** The booking TOTAL (orderLineTotal), so $sum stays correct. */
     price: { type: Number, required: true, min: 0 },
     unitPrice: { type: Number, required: true, min: 0 },
     quantity: { type: Number, default: 1, min: 1 },
@@ -17,6 +17,22 @@ const orderSchema = new Schema(
      *  price = unitPrice × (quantity − specialQuantity) + specialUnitPrice × specialQuantity. */
     specialQuantity: { type: Number, default: 0, min: 0 },
     specialUnitPrice: { type: Number, default: 0, min: 0 },
+    /** Custom lines typed in by hand. kind 'thali' = some of `quantity` at this
+     *  rate; kind 'extra' = on top of the tiffins. Both are inside `price`. */
+    items: {
+      type: [
+        new Schema(
+          {
+            kind: { type: String, enum: ORDER_ITEM_KINDS, required: true },
+            name: { type: String, default: '', trim: true },
+            quantity: { type: Number, required: true, min: 1 },
+            unitPrice: { type: Number, required: true, min: 0 },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     /** Message for the cook about this booking only (shown on the kitchen list). */
     note: { type: String, default: '', trim: true },
     priceOverridden: { type: Boolean, default: false },

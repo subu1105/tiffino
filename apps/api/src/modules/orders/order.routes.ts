@@ -8,6 +8,7 @@ import {
   kitchenListQuerySchema,
   ordersListQuerySchema,
   updateOrderPriceSchema,
+  updateOrderItemsSchema,
   updateOrderNoteSchema,
   updateOrderQuantitySchema,
   updateOrderSpecialSchema,
@@ -108,6 +109,15 @@ orderRouter.patch(
   validate({ params: idParamsSchema, body: updateOrderSpecialSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     ok(res, await orderService.updateOrderSpecial(req.params.id as string, req.body, req.user!));
+  }),
+);
+
+orderRouter.put(
+  '/:id/items',
+  requirePermission('orders.overridePrice'),
+  validate({ params: idParamsSchema, body: updateOrderItemsSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await orderService.updateOrderItems(req.params.id as string, req.body, req.user!));
   }),
 );
 

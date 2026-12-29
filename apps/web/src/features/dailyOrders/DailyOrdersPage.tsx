@@ -234,6 +234,7 @@ export function DailyOrdersPage() {
         quantity: vars.quantity ?? 1,
         specialQuantity: 0,
         specialUnitPrice: 0,
+        items: [],
         note: '',
         priceOverridden: vars.priceOverride !== undefined,
         status: 'booked',

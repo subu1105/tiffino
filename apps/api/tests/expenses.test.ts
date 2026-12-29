@@ -91,15 +91,18 @@ describe('expense book', () => {
     expect(report.columns.map((c: { label: string }) => c.label)).toEqual([
       'Date',
       'Item',
+      'Category',
+      'Qty & rate',
       'Amount (₹)',
       'Notes',
       'Recorded by',
     ]);
     expect(report.rows).toHaveLength(4);
     const gas = report.rows.find((r: (string | number)[]) => r[1] === 'Gas cylinder');
-    expect(gas[2]).toBe(850);
-    expect(report.totalRow[2]).toBe(
-      report.rows.reduce((s: number, r: (string | number)[]) => s + (r[2] as number), 0),
+    expect(gas[2]).toBe('Cooking gas');
+    expect(gas[4]).toBe(850);
+    expect(report.totalRow[4]).toBe(
+      report.rows.reduce((s: number, r: (string | number)[]) => s + (r[4] as number), 0),
     );
   });
 });

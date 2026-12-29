@@ -44,6 +44,8 @@ export interface KitchenListItemDTO {
   quantity: number;
   /** How many of `quantity` are special thalis. */
   specialQuantity: number;
+  /** Custom lines of the booking, ready to read: "2 Roti", "1 ₹140 thali". */
+  itemLabels: string[];
   /** The customer's standing add-on (e.g. "5 roti"). */
   cookNote: string;
   /** Message for the cook about this day's booking only. */
@@ -70,6 +72,7 @@ export function kitchenItemExtras(item: KitchenListItemDTO): string {
   if (item.specialQuantity > 0) {
     parts.push(`${item.specialQuantity} special thali${item.specialQuantity > 1 ? 's' : ''}`);
   }
+  parts.push(...(item.itemLabels ?? []));
   if (item.cookNote) parts.push(item.cookNote);
   if (item.orderNote) parts.push(item.orderNote);
   return parts.join(' · ');

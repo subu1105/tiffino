@@ -64,6 +64,7 @@ export default function CookAttendanceScreen() {
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['cook-attendance'] });
+    queryClient.invalidateQueries({ queryKey: ['cook-account'] });
     // Worked/half days are a P&L cost — refresh every profit figure.
     queryClient.invalidateQueries({ queryKey: ['profit-loss'] });
   };

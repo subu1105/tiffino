@@ -1,4 +1,5 @@
 import {
+  EXPENSE_CATEGORY_LABELS,
   addDays,
   formatBusinessDate,
   formatINR,
@@ -10,12 +11,19 @@ import { useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
+import { cookBalanceLine } from '@/components/cook-account-card';
 import { ErrorState } from '@/components/error-state';
 import { Screen } from '@/components/screen';
 import { StatCard } from '@/components/stat-card';
 import { StatusBadge } from '@/components/status-badge';
 import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
-import { fetchDashboardSummary, fetchOrderStatistics, fetchProfitLoss } from '@/lib/queries';
+import {
+  fetchCookAccount,
+  fetchDashboardSummary,
+  fetchExpenseBudgets,
+  fetchOrderStatistics,
+  fetchProfitLoss,
+} from '@/lib/queries';
 import { useAuth, useCan } from '@/providers/auth';
 
 const LUNCH_BAR = '#27654e'; // forest-600 — validated pair on cream
@@ -111,7 +119,7 @@ export default function HomeScreen() {
   const today = todayBusinessDate();
   const canDashboard = can('dashboard.view');
   const canExpenses = can('expenses.view');
-  useRefreshOnFocus(['dashboard'], ['profit-loss']);
+  useRefreshOnFocus(['dashboard'], ['profit-loss'], ['expenses', 'budgets'], ['cook-account']);
 
   const summaryQuery = useQuery({
     queryKey: ['dashboard', 'summary', today],
@@ -122,6 +130,24 @@ export default function HomeScreen() {
   const pnlQuery = useQuery({
     queryKey: ['profit-loss', 'today'],
     queryFn: () => fetchProfitLoss({ filter: 'today' }),
+    enabled: canExpenses,
+  });
+
+  // Category budgets that are nearly (80%+) or fully used this month.
+  const budgetsQuery = useQuery({
+    queryKey: ['expenses', 'budgets'],
+    queryFn: fetchExpenseBudgets,
+    enabled: canExpenses,
+  });
+  const budgetAlerts = (budgetsQuery.data?.budgets ?? [])
+    .filter((b) => b.status === 'warning' || b.status === 'over')
+    .sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0));
+  const anyOver = budgetAlerts.some((b) => b.status === 'over');
+
+  // The cook's running account: wages earned by attendance minus money paid.
+  const cookQuery = useQuery({
+    queryKey: ['cook-account', 'all', 'all'],
+    queryFn: () => fetchCookAccount(),
     enabled: canExpenses,
   });
 
@@ -147,7 +173,11 @@ export default function HomeScreen() {
             onRefresh={() => {
               summaryQuery.refetch();
               statsQuery.refetch();
-              if (canExpenses) pnlQuery.refetch();
+              if (canExpenses) {
+                pnlQuery.refetch();
+                budgetsQuery.refetch();
+                cookQuery.refetch();
+              }
             }}
             tintColor="#1b4332"
           />
@@ -255,6 +285,60 @@ export default function HomeScreen() {
                   </Text>
                 </View>
                 <Text className="text-lg text-white/60">›</Text>
+              </Pressable>
+            ) : null}
+
+            {/* Cook account: wages still to pay, or the advance the cook holds */}
+            {canExpenses && cookQuery.data && cookQuery.data.balance !== 0 ? (
+              <Pressable
+                onPress={() => router.push('/cook')}
+                accessibilityRole="button"
+                className="mx-4 mt-3 min-h-[52px] flex-row items-center justify-between rounded-2xl bg-white px-4 py-3 active:bg-forest-50">
+                <View className="mr-3 flex-1">
+                  <Text className="text-[11px] font-extrabold uppercase tracking-wider text-charcoal/50">
+                    👨‍🍳 Cook
+                  </Text>
+                  <Text
+                    className={`mt-0.5 text-sm font-bold ${cookQuery.data.balance > 0 ? 'text-flame-700' : 'text-forest-700'}`}>
+                    {cookBalanceLine(cookQuery.data.balance)}
+                  </Text>
+                </View>
+                <Text className="text-lg text-charcoal/30">›</Text>
+              </Pressable>
+            ) : null}
+
+            {/* Budget alert: a category has used 80%+ of this month's budget */}
+            {canExpenses && budgetAlerts.length > 0 ? (
+              <Pressable
+                onPress={() => router.push('/expense-insights')}
+                accessibilityRole="button"
+                className={`mx-4 mt-3 flex-row items-center rounded-2xl border bg-white p-4 active:opacity-90 ${
+                  anyOver ? 'border-danger' : 'border-warning'
+                }`}>
+                <View className="flex-1">
+                  <Text
+                    className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                      anyOver ? 'text-danger' : 'text-flame-700'
+                    }`}>
+                    ⚠ {anyOver ? 'Budget crossed' : 'Budget almost used'}
+                  </Text>
+                  {budgetAlerts.slice(0, 3).map((b) => (
+                    <Text key={b.category} className="mt-1 text-sm text-charcoal" numberOfLines={1}>
+                      <Text className="font-bold">{EXPENSE_CATEGORY_LABELS[b.category]}</Text>{' '}
+                      {formatINR(b.spent)} of {formatINR(b.budget ?? 0)}
+                      <Text className={b.status === 'over' ? 'font-bold text-danger' : 'text-charcoal/60'}>
+                        {' '}
+                        · {Math.round(b.percent ?? 0)}%
+                      </Text>
+                    </Text>
+                  ))}
+                  {budgetAlerts.length > 3 ? (
+                    <Text className="mt-1 text-xs text-charcoal/55">
+                      +{budgetAlerts.length - 3} more
+                    </Text>
+                  ) : null}
+                </View>
+                <Text className="text-lg text-charcoal/30">›</Text>
               </Pressable>
             ) : null}
 

@@ -1,11 +1,14 @@
 import {
+  addMonths,
   buildCookInvoiceHtml,
+  daysInMonth,
   formatBusinessDate,
   formatINR,
   rangeForFilter,
   todayBusinessDate,
 } from '@tiffino/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
   FlatList,
@@ -24,14 +27,21 @@ import { useConfirmSheet } from '@/components/confirm-sheet';
 import { EmptyState } from '@/components/empty-state';
 import { ErrorState, errorMessage } from '@/components/error-state';
 import { LoadingList } from '@/components/loading-list';
-import { addCookEntry, deleteCookEntry, fetchCookLedger } from '@/lib/queries';
+import { CookAccountCard } from '@/components/cook-account-card';
+import { addCookEntry, deleteCookEntry, fetchCookAccount, fetchCookLedger } from '@/lib/queries';
 import { PdfReadySheet } from '@/components/pdf-ready-sheet';
 import { prepareHtmlFile, type ReadyFile } from '@/lib/statement-pdf';
 import { Screen } from '@/components/screen';
+import { useRefreshOnFocus } from '@/lib/use-refresh-on-focus';
 import { useCan } from '@/providers/auth';
 import { useToast } from '@/providers/toast';
 
-type RangeKey = 'this-week' | 'this-month' | 'all';
+type RangeKey = 'this-week' | 'this-month' | 'last-month' | 'all';
+
+function lastMonthRange(): { from: string; to: string } {
+  const month = addMonths(todayBusinessDate().slice(0, 7), -1);
+  return { from: `${month}-01`, to: `${month}-${String(daysInMonth(month)).padStart(2, '0')}` };
+}
 type Kind = 'paid' | 'return';
 
 /** Cook invoice: money handed to the cook every few days, the amounts they
@@ -41,14 +51,24 @@ export default function CookLedgerScreen() {
   const toast = useToast();
   const sheet = useConfirmSheet();
   const queryClient = useQueryClient();
+  const router = useRouter();
   const today = todayBusinessDate();
+  useRefreshOnFocus(['cook-account'], ['cook-ledger']);
 
   const [rangeKey, setRangeKey] = useState<RangeKey>('all');
-  const range = rangeKey === 'all' ? null : rangeForFilter(rangeKey);
+  const range =
+    rangeKey === 'all' ? null : rangeKey === 'last-month' ? lastMonthRange() : rangeForFilter(rangeKey);
 
   const ledgerQuery = useQuery({
     queryKey: ['cook-ledger', range?.from ?? 'all', range?.to ?? 'all'],
     queryFn: () => fetchCookLedger(range?.from, range?.to),
+    enabled: can('expenses.view'),
+  });
+
+  // Wages earned by attendance against the money paid: what is still due.
+  const accountQuery = useQuery({
+    queryKey: ['cook-account', range?.from ?? 'all', range?.to ?? 'all'],
+    queryFn: () => fetchCookAccount(range?.from, range?.to),
     enabled: can('expenses.view'),
   });
 
@@ -62,7 +82,10 @@ export default function CookLedgerScreen() {
   const [pickingDate, setPickingDate] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['cook-ledger'] });
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['cook-ledger'] });
+    queryClient.invalidateQueries({ queryKey: ['cook-account'] });
+  };
 
   /* ---------------- PDF share ---------------- */
 
@@ -167,10 +190,11 @@ export default function CookLedgerScreen() {
   const ledger = ledgerQuery.data;
 
   return (
-    <Screen title="Cook invoice" subtitle="Money given, returns received — net total below">
-      <View className="mt-2 flex-row items-center px-4" style={{ gap: 8 }}>
+    <Screen title="Cook invoice" subtitle="Earned by attendance, paid by you — what is still due">
+      <View className="mt-2 flex-row flex-wrap items-center px-4" style={{ gap: 8 }}>
         <Chip label="Week" selected={rangeKey === 'this-week'} onPress={() => setRangeKey('this-week')} />
         <Chip label="Month" selected={rangeKey === 'this-month'} onPress={() => setRangeKey('this-month')} />
+        <Chip label="Last month" selected={rangeKey === 'last-month'} onPress={() => setRangeKey('last-month')} />
         <Chip label="All" selected={rangeKey === 'all'} onPress={() => setRangeKey('all')} />
         <View className="flex-1" />
         <Pressable
@@ -218,12 +242,28 @@ export default function CookLedgerScreen() {
         <FlatList
           data={ledger?.entries ?? []}
           keyExtractor={(e) => e.id}
-          contentContainerStyle={{ paddingTop: 10, paddingBottom: 64 }}
+          contentContainerStyle={{ paddingTop: 4, paddingBottom: 64 }}
+          ListHeaderComponent={
+            <View className="mb-3">
+              {accountQuery.data ? <CookAccountCard account={accountQuery.data} /> : null}
+              <Pressable
+                onPress={() => router.push('/cook-attendance')}
+                accessibilityRole="button"
+                className="mx-4 mt-2 min-h-[44px] flex-row items-center justify-between rounded-2xl bg-white px-4 active:bg-forest-50">
+                <Text className="text-sm font-bold text-forest-800">🗓 Mark / see attendance</Text>
+                <Text className="text-lg text-charcoal/30">›</Text>
+              </Pressable>
+              <Text className="mx-4 mt-3 text-[11px] font-extrabold uppercase tracking-wider text-charcoal/50">
+                Money given & returned
+              </Text>
+            </View>
+          }
           refreshControl={
             <RefreshControl
               refreshing={ledgerQuery.isRefetching}
               onRefresh={() => {
                 ledgerQuery.refetch();
+                accountQuery.refetch();
               }}
               tintColor="#1b4332"
             />

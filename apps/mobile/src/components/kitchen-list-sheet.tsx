@@ -111,6 +111,11 @@ export function KitchenListSheet({
                           ★ {item.specialQuantity} special thali
                         </Text>
                       ) : null}
+                      {(item.itemLabels ?? []).length > 0 ? (
+                        <Text className="text-xs font-bold text-flame-600">
+                          + {(item.itemLabels ?? []).join(' · ')}
+                        </Text>
+                      ) : null}
                       {item.cookNote ? (
                         <Text className="text-xs font-bold text-flame-600">+ {item.cookNote}</Text>
                       ) : null}

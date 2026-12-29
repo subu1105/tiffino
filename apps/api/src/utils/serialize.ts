@@ -67,6 +67,16 @@ interface OrderExtras {
   createdByName?: string;
 }
 
+/** An order's custom lines as plain objects (legacy orders have none). */
+export function orderItems(o: OrderDoc): OrderDTO['items'] {
+  return (o.items ?? []).map((i) => ({
+    kind: i.kind as OrderDTO['items'][number]['kind'],
+    name: i.name ?? '',
+    quantity: i.quantity,
+    unitPrice: i.unitPrice,
+  }));
+}
+
 export function serializeOrder(o: OrderDoc, extras: OrderExtras = {}): OrderDTO {
   return {
     id: o.id,
@@ -81,6 +91,7 @@ export function serializeOrder(o: OrderDoc, extras: OrderExtras = {}): OrderDTO 
     quantity: o.quantity ?? 1,
     specialQuantity: o.specialQuantity ?? 0,
     specialUnitPrice: o.specialUnitPrice ?? 0,
+    items: orderItems(o),
     note: o.note ?? '',
     priceOverridden: o.priceOverridden ?? false,
     status: o.status as OrderDTO['status'],
